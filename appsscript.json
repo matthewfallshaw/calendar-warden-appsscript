@@ -18,6 +18,7 @@
   "exceptionLogging": "STACKDRIVER",
   "executionApi": {"access": "ANYONE"},
   "oauthScopes": [
+    "https://www.googleapis.com/auth/calendar",
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/gmail.labels",
     "https://www.googleapis.com/auth/gmail.send",

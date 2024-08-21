@@ -1,7 +1,6 @@
 {
   "compilerOptions": {
     "lib": ["esnext"],
-    "target": "ES3",
     "module": "commonjs",
     "experimentalDecorators": true,
     "outDir": ".",
