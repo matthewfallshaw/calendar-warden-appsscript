@@ -5,13 +5,13 @@
   "main": "Code.ts",
   "types": "Code.d.ts",
   "dependencies": {
-    "typescript": "^5.2.2"
+    "typescript": "^5.5.4"
   },
   "devDependencies": {
-    "@types/google-apps-script": "1.0.71",
+    "@types/google-apps-script": "1.0.83",
     "@typescript-eslint/eslint-plugin": "^8.2.0",
     "@typescript-eslint/parser": "^8.2.0",
-    "eslint": "^5.16.0"
+    "eslint": "^9.9.0"
   },
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"

@@ -1,3 +1,10 @@
-Code.js
-Code.d.*
+node_modules/**
+ignore/**
 creds.json
+.git/**
+.gitignore
+.clasp.json
+*.js
+*.d.ts
+*.d.ts.map
+.DS_Store

@@ -64,7 +64,7 @@ const workaroundAssign = function(has) {
 }({}.hasOwnProperty);
 
 class EventWithCalendarId implements EventWithCalendarId {
-  // TODO: is there an elegant way to avoid the duplication with the intnerface?
+  // TODO: is there an elegant way to avoid the duplication with the interface?
   public calendarId: string;
   public id: string;
   public description?: string;
@@ -138,10 +138,14 @@ function responseEventNotFound(request: Request): GoogleAppsScript.HTML.HtmlOutp
 /*eslint @typescript-eslint/indent: ["error", 2, {"FunctionDeclaration": {"parameters": "first"}}]*/
 function responseError(request: Request,
                        event: EventWithCalendarId,
-                       err: Error): GoogleAppsScript.HTML.HtmlOutput {
+                       err: unknown): GoogleAppsScript.HTML.HtmlOutput {
   const template = standardTemplate() as ResponseTemplate;
   template.status = 'error';
-  template.message = '<p>' + err + '</p>\n';
+  if (err instanceof Error) {
+    template.message = '<p>' + err + '</p>\n';
+  } else {
+    template.message = '<p>Unknown error occurred.</p><code>'+JSON.stringify(err)+'</code>\n';
+  }
   template.detail = jsonOut({request, event, error: err});
   return responseStandard(template);
 }
@@ -170,13 +174,24 @@ function withCalendarIds(calendarId: string, events: GoogleAppsScript.Calendar.S
   return events.map((event) => new EventWithCalendarId(calendarId, event));
 }
 
-function getCalendarEvent(calendarId: string, eventId: string): EventWithCalendarId  {
+function getCalendarEvent(calendarId: string, eventId: string): EventWithCalendarId | null {
   const es = Calendar.Events as GoogleAppsScript.Calendar.Collection.EventsCollection;
-  const gEvent = es.get(calendarId, eventId);
-  if (typeof gEvent.id === 'string') {
-    return withCalendarId(calendarId, gEvent);
+  let gEvent: GoogleAppsScript.Calendar.Schema.Event | null = null;
+  try {
+    gEvent = es.get(calendarId, eventId);
+  } catch(e: unknown) {
+    if (e instanceof Error) {
+      console.log(e);
+    } else {
+      console.log('Unknown error occurred');
+    }
+  }
+  if (gEvent && typeof gEvent.id === 'string') {
+      return withCalendarId(calendarId, gEvent);
+  } else if (gEvent === undefined) {
+      return null; // Can't find event from email - probably already processed
   } else {
-    throw new Error('Error: Event with no id!' + JSON.stringify(gEvent));
+      throw new Error('Error: Event with no id!' + JSON.stringify(gEvent));
   }
 }
 
@@ -295,7 +310,7 @@ function doGet(request: Request): GoogleAppsScript.HTML.HtmlOutput {
   try {
     const report = makeEventBe(params.action as Action, event);
     return responseSuccess(report);
-  } catch (err) {
+  } catch (err: unknown) {
     return responseError(request, event, err);
   }
 }
@@ -312,8 +327,7 @@ function upcomingEvents(calendarId: string): EventWithCalendarId[]  {
 
 function eventsEmailSubject(events: EventWithCalendarId[]): string  {
   const subject = events.map((event) => {
-    const match = event.summary && event.summary.match(/^.{0,25}\w{0,15}/);
-    const summary = match && match[0] || 'Unnamed event';
+    const summary = event.summary?.match(/^.{0,25}\w{0,15}/)?.[0] || 'Unnamed event';
     if (event.summary && event.summary.length || 0 > summary.length) {
       return summary + '…';
     } else {
@@ -384,13 +398,17 @@ function removeAlerts(events: EventWithCalendarId[]): EventWithCalendarId[]  {
 }
 
 function is_auto_processible_event(event: EventWithCalendarId): boolean  {
-  return (event.description &&
-    event.description.match(/tram home$|tram to|practice$|climbing$/) &&
-    !event.description.match(/matt|fallabria/i) && true || false);
+  return !!(event.description &&
+    event.description.match(/^This event was created by Reclaim/) &&
+    !event.description.match(/matt|fallabria/i));
 }
 
 function is_block_event(event: EventWithCalendarId): boolean  {
-  return event.summary && event.summary.match(/^block$/i) && true || false;
+  if (event.description && event.description.match(/^This event was created by/)) {
+    return true;
+  } else {
+    return event.summary && event.summary.match(/^block$/i) && true || false;
+  }
 }
 
 /**
@@ -424,6 +442,7 @@ function checkAndFixCalendar(calendarId: string): EventWithCalendarId[]  {
       if (is_auto_processible_event(event)) {
         try {
           makeEventBe(ACTION_MAKE_FREE, event);
+          removeAlerts([event]);
           return false;
         } catch (_) {
           return true;
