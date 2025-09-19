@@ -2,18 +2,37 @@
   "name": "calendar-warden-appsscript",
   "version": "0.1.0",
   "description": "A Google Apps Script that monitors a shared calendar, making it easier to manage",
-  "main": "Code.ts",
-  "types": "Code.d.ts",
+  "main": "build/index.js",
+  "type": "module",
   "dependencies": {
     "typescript": "^5.5.4"
   },
   "devDependencies": {
-    "@types/google-apps-script": "1.0.83",
+    "@babel/core": "^7.28.4",
+    "@babel/plugin-transform-runtime": "^7.28.3",
+    "@babel/preset-env": "^7.28.3",
+    "@babel/preset-typescript": "^7.27.1",
+    "@rollup/plugin-babel": "^6.0.4",
+    "@rollup/plugin-node-resolve": "^16.0.1",
+    "@types/google-apps-script": "^2.0.2",
     "@typescript-eslint/eslint-plugin": "^8.2.0",
     "@typescript-eslint/parser": "^8.2.0",
-    "eslint": "^9.9.0"
+    "cross-env": "^10.0.0",
+    "eslint": "^9.9.0",
+    "prettier": "^3.6.2",
+    "rollup": "^4.52.0",
+    "rollup-plugin-copy": "^3.5.0"
   },
   "scripts": {
+    "build": "rollup --config",
+    "lint": "npx eslint src/**/*.ts",
+    "lint:fix": "npx eslint src/**/*.ts --fix",
+    "format": "npx prettier --write src/**/*.ts",
+    "format:check": "npx prettier --check src/**/*.ts",
+    "type-check": "npx tsc --noEmit",
+    "check": "npm run lint && npm run format:check && npm run type-check",
+    "deploy": "npm run check && npm run build && clasp push",
+    "deploy:dev": "npm run check && npm run build && cross-env clasp_config_project=.clasp.dev.json clasp push",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "repository": {
@@ -29,5 +48,26 @@
   "bugs": {
     "url": "https://github.com/matthewfallshaw/calendar-warden-appsscript/issues"
   },
-  "homepage": "https://github.com/matthewfallshaw/calendar-warden-appsscript#readme"
+  "homepage": "https://github.com/matthewfallshaw/calendar-warden-appsscript#readme",
+  "babel": {
+    "presets": [
+      [
+        "@babel/preset-env",
+        {
+          "targets": {
+            "node": "current"
+          }
+        }
+      ],
+      "@babel/preset-typescript"
+    ],
+    "plugins": [
+      [
+        "@babel/plugin-transform-runtime",
+        {
+          "regenerator": true
+        }
+      ]
+    ]
+  }
 }

@@ -1,0 +1,34 @@
+{
+  // Use existing tool configurations - don't duplicate settings
+  
+  // TypeScript: Uses tsconfig.json automatically
+  "typescript.validate.enable": true,
+  
+  // ESLint: Uses eslint.config.js automatically  
+  "eslint.enable": true,
+  "eslint.validate": ["typescript"],
+  "eslint.run": "onType",
+  
+  // Prettier: Uses .prettierrc automatically
+  "editor.formatOnSave": true,
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "prettier.requireConfig": true, // Only format if .prettierrc exists
+  
+  // Auto-fix on save using existing ESLint config
+  "[typescript]": {
+    "editor.codeActionsOnSave": {
+      "source.fixAll.eslint": "explicit"
+    }
+  },
+  
+  // Show line ruler matching ESLint max-len rule
+  "editor.rulers": [100],
+  
+  // Don't watch generated files
+  "files.watcherExclude": {
+    "**/node_modules/**": true,
+    "**/*.js": true,
+    "**/*.d.ts": true,
+    "**/*.d.ts.map": true
+  }
+}
