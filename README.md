@@ -1,6 +1,6 @@
 # calendar-warden-appsscript
 
-A Google Apps Script that monitors a shared calendar, making it easier to manage
+Automatically enforces calendar sharing rules by monitoring events and sending email notifications with one-click fixes when events aren't properly marked as free/busy
 
 ## Development
 
