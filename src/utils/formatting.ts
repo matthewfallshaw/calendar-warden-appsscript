@@ -1,7 +1,7 @@
-import { ACTION_MAKE_BUSY, ACTION_MAKE_FREE } from '../config/constants';
 import { getProperty } from '../config/properties';
 import type { EventWithCalendarId } from '../types';
 import { assert } from './helpers';
+import { ACTION_TYPE } from '../actions/registry';
 
 export function jsonOut(json: object): string {
   return JSON.stringify(json, null, 2);
@@ -12,7 +12,7 @@ export function googleCalendarFavicon(): string {
   return baseUrl + new Date().getDate() + '.ico';
 }
 
-function eventActionURL(action: string, event: EventWithCalendarId) {
+export function eventActionURL(action: string, event: EventWithCalendarId) {
   return (
     getProperty('selfLink') +
     '?calendarId=' +
@@ -32,9 +32,9 @@ export function eventSummary(event: EventWithCalendarId) {
     (event.start ? event.start.date || event.start.dateTime : 'no start date') +
     ') ' +
     '[' +
-    eventActionLink(ACTION_MAKE_FREE, event) +
+    eventActionLink(ACTION_TYPE.makeFree, event) +
     '] [' +
-    eventActionLink(ACTION_MAKE_BUSY, event) +
+    eventActionLink(ACTION_TYPE.makeBusy, event) +
     ']'
   );
 }
@@ -59,13 +59,13 @@ function eventLink(event: EventWithCalendarId) {
   );
 }
 
-function eventActionLink(action: string, event: EventWithCalendarId): string {
+export function eventActionLink(action: string, event: EventWithCalendarId): string {
   return (
     '<a href="' +
     eventActionURL(action, event) +
     '">' +
     'make <em>' +
-    (action === ACTION_MAKE_FREE ? 'Free' : 'Busy') +
+    (action === ACTION_TYPE.makeFree ? 'Free' : 'Busy') +
     '</em>' +
     '</a>'
   );

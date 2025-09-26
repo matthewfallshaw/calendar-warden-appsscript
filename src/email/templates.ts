@@ -1,6 +1,7 @@
 import type { AllIssuesAnalysis, EventWithCalendarId, RawRule } from '../types';
 import { eventSummary } from '../utils/formatting';
 import { sendEmail } from './sender';
+import { getCalendarWardenSignature } from '../actions/utils';
 
 function eventsEmailBody(introText: string, events: EventWithCalendarId[]): string {
   return (
@@ -66,7 +67,7 @@ function issueEmailBody(analysis: AllIssuesAnalysis): string {
     emailBody += eventEmailContent.replace(/^.*<body[^>]*>/i, '').replace(/<\/body>.*$/i, '');
   }
 
-  return emailBody;
+  return emailBody + getCalendarWardenSignature();
 }
 
 export function sendIssueEmail(analysis: AllIssuesAnalysis): void {
