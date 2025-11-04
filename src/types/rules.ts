@@ -28,6 +28,12 @@ export interface NagIssue {
 }
 
 export interface AllIssuesAnalysis {
+  /* TODO:
+  Can I check what you mean by each of these properties?
+  Is `needsEmail` exactly equal to `issuesToNag.length > 0`? (if so, do we need this property?)
+  Is `issuesSkipped` a list of Notifiables with a last nagged property less than `NAG_INTERVAL_MS` ago? (Determined after processing the IO to work that out?)
+  Why is this interface still using the old "Issues" terminology, instead of the new "Notifiables"?
+  */
   needsEmail: boolean;
   allIssues: NagIssue[];
   issuesToNag: NagIssue[];
@@ -37,7 +43,14 @@ export interface AllIssuesAnalysis {
 /**
  * Interface for notifications that can be sent through the nag system
  */
+// TODO: Does this belong to notifications, rather than rules?
 export interface Notifiable {
+  /* TODO:
+  Missing 'rules-not-array', and we're using different strings at
+  src/notifications/schema.ts:StringToRulesSchema
+  Please avoid using magic strings like this — use the type system!
+  */
+
   type: 'jsonParseError' | 'ruleValidationError' | 'eventNotification';
   id: string; // Unique identifier for nag tracking
   message: string; // HTML message fragment for inclusion in email

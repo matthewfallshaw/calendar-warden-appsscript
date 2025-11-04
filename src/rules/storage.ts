@@ -1,5 +1,5 @@
 import { CALENDAR_RULES_PROPERTY } from '../config/constants';
-import type { Result, Rule, Notifiable } from '../types';
+import type { Notifiable, Result, Rule } from '../types';
 import { StringToRulesSchema } from './schema';
 
 export function getRulesFromProperties(): Result<
@@ -8,9 +8,11 @@ export function getRulesFromProperties(): Result<
 > {
   const rulesJson = PropertiesService.getScriptProperties().getProperty(CALENDAR_RULES_PROPERTY);
   if (!rulesJson) {
+    // TODO: What!? If no rules, then `ok: true`? Surely this is an error that needs to become a Notifiable!
     return { ok: true, value: { rules: [], notifiables: [] } };
   }
 
+  // TODO: Zod `parse` in a try block seems worse than Zod `safeparse`!
   try {
     // Use the new StringToRulesSchema that handles JSON parsing and validation errors
     // by converting them to Notifiable objects for the nag system

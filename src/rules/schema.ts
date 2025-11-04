@@ -1,7 +1,30 @@
 import { z } from 'zod';
 import { ActionSchema } from '../actions/registry';
-import { getCalendarWardenSignature } from '../actions/utils';
 import type { Notifiable, RecursiveMatcher, Rule } from '../types/rules';
+import stringify from 'json-stable-stringify';
+
+/**
+ * Generate a deterministic hash-based ID for consistent nag tracking
+ */
+function generateStableId(data: unknown, prefix: string): string {
+  const dataString = stringify(data) || '';
+  
+  // Use SHA-256 in Google Apps Script environment, simple hash for tests
+  if (typeof Utilities !== 'undefined') {
+    const hash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, dataString);
+    const hexHash = hash.map((byte) => (byte & 0xff).toString(16).padStart(2, '0')).join('');
+    return `${prefix}-${hexHash.substring(0, 12)}`;
+  } else {
+    // Simple hash for testing environment
+    let hash = 0;
+    for (let i = 0; i < dataString.length; i++) {
+      const char = dataString.charCodeAt(i);
+      hash = ((hash << 5) - hash) + char;
+      hash = hash & hash; // Convert to 32-bit integer
+    }
+    return `${prefix}-${Math.abs(hash).toString(16).substring(0, 8)}`;
+  }
+}
 
 // Transform strings to RegExp objects with validation
 const RegexSchema = z.string().transform((val, ctx) => {
@@ -61,16 +84,11 @@ export const StringToRulesSchema = z
       const parseError = error instanceof Error ? error : new Error(String(error));
       notifiables.push({
         type: 'jsonParseError',
-        // TODO: No, this will generate a new ID each time. Use a hash of the JSON string instead.
-        id: `json-parse-error-${Date.now()}`,
-        message: 'Rules configuration JSON parse error',
-        emailBody:
-          `<p><strong>CalendarWarden encountered a JSON parsing error in ` +
-          `your rules configuration:</strong></p>` +
+        id: generateStableId(jsonString, 'json-parse-error'),
+        message: 
+          `<p><strong>JSON parsing error in rules configuration:</strong></p>` +
           `<p><code>${parseError.message}</code></p>` +
-          `<p>Please check your Script Properties and ensure the 'rules' ` +
-          `property contains valid JSON.</p>` +
-          getCalendarWardenSignature(),
+          `<p>Please check your Script Properties and ensure the 'rules' property contains valid JSON.</p>`,
         timestamp: new Date(),
       });
 
@@ -83,13 +101,11 @@ export const StringToRulesSchema = z
       notifiables.push({
         type: 'ruleValidationError',
         id: generateStableId(rulesData, 'rules-not-array'),
-        message: 'Rules configuration must be an array',
-        emailBody:
-          `<p><strong>CalendarWarden rules configuration error:</strong></p>` +
+        message: 
+          `<p><strong>Rules configuration error:</strong></p>` +
           `<p>The rules configuration must be an array of rule objects, ` +
           `but received: ${typeof rulesData}</p>` +
-          `<p>Please ensure your rules configuration follows the expected format.</p>` +
-          getCalendarWardenSignature(),
+          `<p>Please ensure your rules configuration follows the expected format.</p>`,
         timestamp: new Date(),
       });
 
@@ -111,15 +127,13 @@ export const StringToRulesSchema = z
         notifiables.push({
           type: 'ruleValidationError',
           id: generateStableId({ index, rule: ruleData }, 'rule-validation-error'),
-          message: `Rule ${index + 1} validation failed`,
-          emailBody: `
-          <p><strong>CalendarWarden found validation errors in rule ${index + 1}:</strong></p>
-          <div>${errorDetails}</div>
-          <p><strong>Rule content:</strong></p>
-          <pre><code>${JSON.stringify(ruleData, null, 2)}</code></pre>
-          <p>Please fix these validation errors in your Script Properties.</p>
-          ${getCalendarWardenSignature()}
-        `,
+          message: `
+            <p><strong>Validation errors in rule ${index + 1}:</strong></p>
+            <div>${errorDetails}</div>
+            <p><strong>Rule content:</strong></p>
+            <pre><code>${JSON.stringify(ruleData, null, 2)}</code></pre>
+            <p>Please fix these validation errors in your Script Properties.</p>
+          `,
           timestamp: new Date(),
         });
       }

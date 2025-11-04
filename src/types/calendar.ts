@@ -1,7 +1,9 @@
 export interface EventWithCalendarId extends GoogleAppsScript.Calendar.Schema.Event {
   calendarId: string;
   id: string; // @types say this is optional; nuh-ah!
-  // TODO: why are the following properties not auto pulled from GAS.C.S.Event?
+  /* NOTE:
+     Why are the following properties not auto pulled from GAS.C.S.Event?
+  */
   // description?: string;
   // htmlLink?: string;
   // reminders?: GoogleAppsScript.Calendar.Schema.EventReminders;

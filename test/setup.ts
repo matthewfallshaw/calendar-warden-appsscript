@@ -3,8 +3,9 @@
 import { vi } from 'vitest';
 
 // Declare globals that exist in Google Apps Script runtime
-// TODO: Isn't **all of this** already done by the @types/google-apps-script package?
-//   Why are we doing this work?
+/* TODO: Isn't **all of this** already done by the @types/google-apps-script package? Why are we
+doing this work?
+*/
 declare global {
   var Logger: GoogleAppsScript.Base.Logger;
   var PropertiesService: GoogleAppsScript.Properties.PropertiesService;

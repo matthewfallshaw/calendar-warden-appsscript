@@ -1,39 +1,124 @@
 import { sendEmail } from '../email/sender';
+import { getCalendarWardenSignature } from '../actions/utils';
 import type { Notifiable } from '../types';
 
+const NAG_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+// In-memory collection of notifications for batching
+let pendingNotifications: Notifiable[] = [];
+
 /**
- * Add a notification to be sent via email
+ * Add a notification to the batch queue
  */
 export function addNotification(notification: Notifiable): void {
-  // For now, we'll send notifications immediately
-  // In the future, this could queue them for batch sending
-  /* TODO:
-  No. We want to collect all of the Notifiables, every time we run, then we want to test-filter that
-  list of Notifiables, to see if any of them are either new or (were last notified long enough ago
-  that they are) due to be notified, and if any are, then we want to send a single email that
-  notifies all of the notifiables (then update all of their notification timestamps). That means
-  that each Notifiable should contain a text fragment for inclusion in the email, and a `type` (so
-  that the email can group the notifiables by type).
-  */
-  sendNotification(notification);
+  pendingNotifications.push(notification);
 }
 
 /**
- * Send a notification via email
+ * Process and send batched notifications
+ * Should be called at the end of each script run
  */
-// TODO: No. This function must take a list of Notifiables, organise them by type, then send a
-// single email, grouped by type, including the CalendarWarden signature.
-function sendNotification(notification: Notifiable): void {
+export function processBatchedNotifications(): void {
+  if (pendingNotifications.length === 0) {
+    return;
+  }
+
+  // Filter notifications that need to be sent (not recently nagged)
+  const notificationsToSend = pendingNotifications.filter(shouldSendNotification);
+  
+  if (notificationsToSend.length === 0) {
+    console.log(`Skipping ${pendingNotifications.length} notifications (recently sent)`);
+    pendingNotifications = []; // Clear the queue
+    return;
+  }
+
+  // Send batched email
+  sendBatchedEmail(notificationsToSend);
+  
+  // Update nag timestamps
+  updateNagTimestamps(notificationsToSend);
+  
+  // Clear the queue
+  pendingNotifications = [];
+  
+  console.log(`Sent ${notificationsToSend.length} notifications in batch`);
+}
+
+/**
+ * Check if a notification should be sent (not recently nagged)
+ */
+function shouldSendNotification(notification: Notifiable): boolean {
+  const scriptProperties = PropertiesService.getScriptProperties();
+  const lastNagTime = scriptProperties.getProperty(`nag-${notification.id}`);
+  
+  if (!lastNagTime) {
+    return true; // First time - send notification
+  }
+  
+  const now = Date.now();
+  return now - Number(lastNagTime) > NAG_INTERVAL_MS;
+}
+
+/**
+ * Send a single email with all notifications grouped by type
+ */
+function sendBatchedEmail(notifications: Notifiable[]): void {
+  // Group notifications by type
+  const groupedNotifications = notifications.reduce((groups, notification) => {
+    if (!groups[notification.type]) {
+      groups[notification.type] = [];
+    }
+    groups[notification.type].push(notification);
+    return groups;
+  }, {} as Record<string, Notifiable[]>);
+
+  // Build email content
+  let emailBody = '<h2>CalendarWarden Notifications</h2>\n\n';
+  
+  // Add sections for each notification type
+  Object.entries(groupedNotifications).forEach(([type, notifs]) => {
+    const typeTitle = {
+      jsonParseError: 'Configuration Errors',
+      ruleValidationError: 'Rule Validation Errors', 
+      eventNotification: 'Event Notifications'
+    }[type] || 'Other Notifications';
+    
+    emailBody += `<h3>${typeTitle}</h3>\n`;
+    notifs.forEach(notification => {
+      emailBody += `<div style="margin-bottom: 1em; padding: 1em; border-left: 3px solid #ccc;">\n`;
+      emailBody += notification.message;
+      emailBody += `\n</div>\n`;
+    });
+    emailBody += '\n';
+  });
+  
+  // Add CalendarWarden signature
+  emailBody += getCalendarWardenSignature();
+  
+  // Send email
   try {
-    sendEmail(notification.emailBody, {
+    const subject = notifications.length === 1 
+      ? 'CalendarWarden Notification'
+      : `CalendarWarden: ${notifications.length} notifications`;
+      
+    sendEmail(emailBody, {
       'Content-Type': 'text/html; charset=UTF-8',
-      Subject: notification.message,
+      Subject: subject,
       To: Session.getActiveUser().getEmail(),
     });
-
-    console.log(`Notification sent: ${notification.message}`);
   } catch (error) {
-    console.error('Failed to send notification:', error);
-    // Don't throw error here to prevent cascading failures
+    console.error('Failed to send batched notifications:', error);
   }
+}
+
+/**
+ * Update nag timestamps for sent notifications
+ */
+function updateNagTimestamps(notifications: Notifiable[]): void {
+  const scriptProperties = PropertiesService.getScriptProperties();
+  const now = Date.now().toString();
+  
+  notifications.forEach(notification => {
+    scriptProperties.setProperty(`nag-${notification.id}`, now);
+  });
 }
