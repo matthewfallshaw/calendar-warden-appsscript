@@ -1,7 +1,23 @@
-import type { EventWithCalendarId, NagIssue, AllIssuesAnalysis, RawRule } from '../types';
-import { NAG_INTERVAL_MS, RULE_NAG_PREFIX, EVENT_NAG_PREFIX } from '../config/constants';
-import { generateRuleUid } from '../rules/parser';
+import { EVENT_NAG_PREFIX, NAG_INTERVAL_MS, RULE_NAG_PREFIX } from '../config/constants';
 import { sendIssueEmail } from '../email/templates';
+import type { AllIssuesAnalysis, EventWithCalendarId, NagIssue } from '../types';
+import stringify from 'json-stable-stringify';
+
+/**
+ * Generate a deterministic UID for a rule using SHA-256 hash
+ * This ensures consistent nag tracking for the same rule content
+ */
+function generateRuleUid(rule: unknown): string {
+  // Create a deterministic string representation using json-stable-stringify
+  const ruleString = stringify(rule);
+
+  // Generate SHA-256 hash using Google Apps Script Utilities
+  const hash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, ruleString);
+
+  // Convert to hex string and take first 12 characters for reasonable length
+  const hexHash = hash.map((byte) => (byte & 0xff).toString(16).padStart(2, '0')).join('');
+  return `rule-${hexHash.substring(0, 12)}`;
+}
 
 function eventNagPropertyKey(event: EventWithCalendarId): string {
   return `${EVENT_NAG_PREFIX}${event.id.toString()}`;
@@ -16,7 +32,7 @@ function shouldNagAbout(nagKey: string): boolean {
 }
 
 export function analyzeAllNagStatus(
-  ruleErrors: { rule: RawRule; error: Error }[],
+  ruleErrors: { rule: unknown; error: Error }[],
   events: EventWithCalendarId[]
 ): AllIssuesAnalysis {
   const allIssues: NagIssue[] = [];

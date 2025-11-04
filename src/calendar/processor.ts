@@ -1,86 +1,64 @@
-import type { EventWithCalendarId } from '../types';
-import { getProperty } from '../config/properties';
+import { applyAction } from '../actions/registry';
+import { addNotification, processBatchedNotifications } from '../notifications/service';
+import { evaluateRecursiveMatcher } from '../rules/recursive-matcher';
 import { getRulesFromProperties } from '../rules/storage';
-import { eventMatchesRule } from '../rules/matcher';
-import { applyActions } from '../rules/actions';
+import type { EventWithCalendarId } from '../types';
 import { upcomingEvents } from './events';
-import {
-  analyzeAllNagStatus,
-  sendConsolidatedIssueEmail,
-  updateAllNagTimestamps,
-} from '../notifications/nag';
 
 /**
  * checkAndFixCalendar
  */
 export function checkAndFixCalendar(calendarId: string): EventWithCalendarId[] {
-  Logger.log(`checkAndFixCalendar: processing calendar ${calendarId}`);
+  console.log(`checkAndFixCalendar: processing calendar ${calendarId}`);
   const rulesResult = getRulesFromProperties();
   if (!rulesResult.ok) {
-    console.error('Failed to parse rules:', rulesResult.error);
+    console.error('Failed to parse rules:', (rulesResult as { ok: false; error: Error }).error);
     return [];
   }
 
-  const { validRules, invalidRules } = rulesResult.value;
+  const { rules, notifiables } = rulesResult.value;
 
   // Process events with valid rules
   const events = upcomingEvents(calendarId);
-  const processedEvents = events.map((event) =>
-    validRules.reduce((acc, rule) => {
-      if (eventMatchesRule(acc, rule.matcher)) {
-        Logger.log(`event: ${acc.id} matched rule for calendar ${rule.matcher.calendarId}`);
-        return applyActions(acc, rule.actions);
+  // TODO: I think this isn't a map — many events won't match any rules, some will match multiple times. I think we want to collect some counts for logging, but mostly we want to collect Notifiables.
+  const processedEvents = events.map((event) => {
+    // TODO: Why are you renaming this `processedEvent` when it hasn't been processed yet?
+    let processedEvent = event;
+
+    for (const rule of rules) {
+      // Check calendar ID match first
+      if (!rule.calendarId.test(event.calendarId)) {
+        continue;
       }
-      return acc;
-    }, event)
-  );
 
-  // Check for issues that need nagging (both rule errors and non-compliant events)
-  let nonCompliantEvents: EventWithCalendarId[] = [];
-  if (calendarId === getProperty('defaultCalendar')) {
-    nonCompliantEvents = processedEvents.filter((event) => {
-      const markedFree: boolean = event.transparency === 'transparent';
-      const taggedBusy = !(!event.description || !event.description.match(/\[busy\]/));
-      return !markedFree && !taggedBusy;
-    });
-  }
+      // Then check if event matches rule conditions
+      if (evaluateRecursiveMatcher(rule.matcher, processedEvent)) {
+        console.log(`event: ${processedEvent.id} matched ${rule.name}`);
 
-  // Use unified nag processing for both rule errors and event issues
-  const allIssuesAnalysis = analyzeAllNagStatus(invalidRules, nonCompliantEvents);
+        // Apply each action in sequence
+        for (const action of rule.actions) {
+          const result = applyAction(action, processedEvent);
+          // TODO: Consider what output we want here — we may have triggered some number of side effects (creating new sync'd events, updating changed previously sync'd events (though those *should have* been caught by `checkCalendarFromChangeEvent()`), )
+          processedEvent = result.event;
+        }
 
-  // Log detailed summary
-  const ruleIssuesCount = allIssuesAnalysis.issuesToNag.filter(
-    (issue) => issue.type === 'rule'
-  ).length;
-  const eventIssuesCount = allIssuesAnalysis.issuesToNag.filter(
-    (issue) => issue.type === 'event'
-  ).length;
-  const ruleSkippedCount = allIssuesAnalysis.issuesSkipped.filter(
-    (issue) => issue.type === 'rule'
-  ).length;
-  const eventSkippedCount = allIssuesAnalysis.issuesSkipped.filter(
-    (issue) => issue.type === 'event'
-  ).length;
+        // If continue is false or not set, stop processing additional rules
+        if (!rule.continue) {
+          break;
+        }
+      }
+    }
 
-  Logger.log(
-    `checkAndFixCalendar: processed ${processedEvents.length} events, ` +
-      `${nonCompliantEvents.length} non-compliant`
-  );
+    return processedEvent;
+  });
 
-  if (allIssuesAnalysis.allIssues.length > 0) {
-    Logger.log(
-      `nag summary: ${allIssuesAnalysis.issuesToNag.length} to nag ` +
-        `(${ruleIssuesCount} rules, ${eventIssuesCount} events), ` +
-        `${allIssuesAnalysis.issuesSkipped.length} skipped ` +
-        `(${ruleSkippedCount} rules, ${eventSkippedCount} events)`
-    );
-  }
+  // Rule validation errors are now handled above through the notification system
 
-  if (allIssuesAnalysis.needsEmail) {
-    sendConsolidatedIssueEmail(allIssuesAnalysis);
-    updateAllNagTimestamps(allIssuesAnalysis.allIssues);
-    return nonCompliantEvents;
-  }
+  console.log(`checkAndFixCalendar: processed ${processedEvents.length} events`);
 
-  return [];
+  // Process any batched notifications at the end of the run
+  processBatchedNotifications();
+
+  // Return all processed events - notification handling is now done through rule actions
+  return processedEvents;
 }

@@ -1,0 +1,137 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { checkAndFixCalendar } from '../../src/calendar/processor';
+import { getRulesFromProperties } from '../../src/rules/storage';
+import { addNotification } from '../../src/notifications/service';
+import { upcomingEvents } from '../../src/calendar/events';
+import type { Notifiable } from '../../src/types';
+
+// Mock all dependencies
+vi.mock('../../src/rules/storage');
+vi.mock('../../src/notifications/service');
+vi.mock('../../src/calendar/events');
+
+const mockCalendarId = 'test@example.com';
+
+describe('checkAndFixCalendar notification integration', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(upcomingEvents).mockReturnValue([]);
+  });
+
+  it('should send notifications for rule validation errors', () => {
+    const mockNotifiable: Notifiable = {
+      type: 'ruleValidationError',
+      id: 'test-error-1',
+      message: 'Rule 1 validation failed',
+      emailBody: '<p>Test validation error</p>',
+      timestamp: new Date(),
+    };
+
+    vi.mocked(getRulesFromProperties).mockReturnValue({
+      ok: true,
+      value: {
+        rules: [],
+        notifiables: [mockNotifiable],
+      },
+    });
+
+    checkAndFixCalendar(mockCalendarId);
+
+    expect(addNotification).toHaveBeenCalledTimes(1);
+    expect(addNotification).toHaveBeenCalledWith(mockNotifiable);
+  });
+
+  it('should send multiple notifications for multiple errors', () => {
+    const mockNotifiables: Notifiable[] = [
+      {
+        type: 'jsonParseError',
+        id: 'json-error-1',
+        message: 'JSON parse error',
+        emailBody: '<p>JSON error</p>',
+        timestamp: new Date(),
+      },
+      {
+        type: 'ruleValidationError',
+        id: 'validation-error-1',
+        message: 'Rule validation error',
+        emailBody: '<p>Validation error</p>',
+        timestamp: new Date(),
+      },
+    ];
+
+    vi.mocked(getRulesFromProperties).mockReturnValue({
+      ok: true,
+      value: {
+        rules: [],
+        notifiables: mockNotifiables,
+      },
+    });
+
+    checkAndFixCalendar(mockCalendarId);
+
+    expect(addNotification).toHaveBeenCalledTimes(2);
+    expect(addNotification).toHaveBeenNthCalledWith(1, mockNotifiables[0]);
+    expect(addNotification).toHaveBeenNthCalledWith(2, mockNotifiables[1]);
+  });
+
+  it('should not call addNotification when there are no errors', () => {
+    vi.mocked(getRulesFromProperties).mockReturnValue({
+      ok: true,
+      value: {
+        rules: [],
+        notifiables: [],
+      },
+    });
+
+    checkAndFixCalendar(mockCalendarId);
+
+    expect(addNotification).not.toHaveBeenCalled();
+  });
+
+  it('should handle storage errors gracefully without crashing', () => {
+    vi.mocked(getRulesFromProperties).mockReturnValue({
+      ok: false,
+      error: new Error('Storage failed'),
+    });
+
+    const result = checkAndFixCalendar(mockCalendarId);
+
+    expect(result).toEqual([]);
+    expect(addNotification).not.toHaveBeenCalled();
+  });
+
+  it('should log notification count when notifications are sent', () => {
+    const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    
+    const mockNotifiables: Notifiable[] = [
+      {
+        type: 'ruleValidationError',
+        id: 'test-1',
+        message: 'Error 1',
+        emailBody: '<p>Error 1</p>',
+        timestamp: new Date(),
+      },
+      {
+        type: 'ruleValidationError',
+        id: 'test-2',
+        message: 'Error 2',
+        emailBody: '<p>Error 2</p>',
+        timestamp: new Date(),
+      },
+    ];
+
+    vi.mocked(getRulesFromProperties).mockReturnValue({
+      ok: true,
+      value: {
+        rules: [],
+        notifiables: mockNotifiables,
+      },
+    });
+
+    checkAndFixCalendar(mockCalendarId);
+
+    expect(consoleSpy).toHaveBeenCalledWith('Sent 2 rule validation notifications');
+    
+    consoleSpy.mockRestore();
+  });
+});

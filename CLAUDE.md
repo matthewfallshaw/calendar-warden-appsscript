@@ -138,3 +138,5 @@ Examples:
 - TypeScript compilation uses modular structure but bundles to single file for GAS compatibility
 - Entry point (`src/index.ts`) can only import (no exports) due to Google Apps Script / RollUp limitations
 - Always run `npm run check` before telling me you're done. Address all warnings as well as all errors.
+- Do not consider legacy or migration. This project is almost certainly used by exactly one person, the user you're talking to. Keep it simple, and cull what we no longer need. Do not maintain support for old formats. Do not make code complex to handle migration. Keep it simple, as if we were building from scratch.
+- **Plan Mode Behavior**: When in plan mode, only use the ExitPlanMode tool after all discussion is complete and resolved. Do not rush to present plans during the discussion phase - first engage in thorough analysis and discussion of findings before formalizing into a plan document.

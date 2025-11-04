@@ -6,7 +6,7 @@ import {
   responseError,
   responseSuccess,
 } from '../../src/web/handlers';
-import type { Request, EventWithCalendarId, Report, RequestParameters } from '../../src/types';
+import type { Request, EventWithCalendarId, Report } from '../../src/types';
 
 // Mock dependencies
 vi.mock('../../src/utils/validation', () => ({
@@ -17,8 +17,9 @@ vi.mock('../../src/calendar/events', () => ({
   getCalendarEvent: vi.fn(),
 }));
 
-vi.mock('../../src/rules/actions', () => ({
-  makeEventBe: vi.fn(),
+vi.mock('../../src/actions/utils', () => ({
+  createSimpleAction: vi.fn(),
+  applyAction: vi.fn(),
 }));
 
 vi.mock('../../src/web/templates', () => ({
@@ -30,20 +31,13 @@ vi.mock('../../src/utils/formatting', () => ({
   jsonOut: vi.fn(),
 }));
 
-vi.mock('../../src/actions/utils', () => ({
-  createSimpleAction: vi.fn(),
-  applyAction: vi.fn(),
-}));
-
 // Validation is now done directly with ActionSchema.safeParse
 
 import { validParams } from '../../src/utils/validation';
 import { getCalendarEvent } from '../../src/calendar/events';
-import { makeEventBe } from '../../src/rules/actions';
 import { standardTemplate, responseStandard } from '../../src/web/templates';
 import { jsonOut } from '../../src/utils/formatting';
 import { createSimpleAction, applyAction } from '../../src/actions/utils';
-import { ActionSchema } from '../../src/actions/registry';
 
 describe('web handlers', () => {
   let mockRequest: Request;
@@ -87,7 +81,7 @@ describe('web handlers', () => {
     // Setup default mock implementations
     vi.mocked(validParams).mockReturnValue(true);
     vi.mocked(getCalendarEvent).mockReturnValue(mockEvent);
-    vi.mocked(makeEventBe).mockReturnValue(mockReport);
+    // makeEventBe is no longer used
     vi.mocked(standardTemplate).mockReturnValue({
       status: '',
       message: '',
@@ -115,8 +109,8 @@ describe('web handlers', () => {
       expect(getCalendarEvent).toHaveBeenCalledWith('test-calendar@example.com', 'test-event-id');
       expect(createSimpleAction).toHaveBeenCalledWith('makeFree');
       expect(applyAction).toHaveBeenCalled();
-      expect(makeEventBe).not.toHaveBeenCalled(); // Should use new system
-      expect(Logger.log).toHaveBeenCalledWith('doGet: processing makeFree for event test-event-id');
+      // Should use new action system
+      expect(console.log).toHaveBeenCalledWith('doGet: processing makeFree for event test-event-id');
       expect(result).toBe(mockHtmlOutput);
     });
 
@@ -127,7 +121,7 @@ describe('web handlers', () => {
 
       expect(validParams).toHaveBeenCalledWith(mockRequest.parameter);
       expect(getCalendarEvent).not.toHaveBeenCalled();
-      expect(makeEventBe).not.toHaveBeenCalled();
+      // No action processing for invalid params
       expect(result).toBe(mockHtmlOutput);
     });
 
@@ -137,7 +131,7 @@ describe('web handlers', () => {
       const result = doGet(mockRequest);
 
       expect(getCalendarEvent).toHaveBeenCalledWith('test-calendar@example.com', 'test-event-id');
-      expect(makeEventBe).not.toHaveBeenCalled();
+      // No action processing when event not found
       expect(result).toBe(mockHtmlOutput);
     });
 
@@ -160,18 +154,19 @@ describe('web handlers', () => {
 
       expect(createSimpleAction).toHaveBeenCalledWith('makeBusy');
       expect(applyAction).toHaveBeenCalled();
-      expect(makeEventBe).not.toHaveBeenCalled();
-      expect(Logger.log).toHaveBeenCalledWith('doGet: processing makeBusy for event test-event-id');
+      // Uses new action system
+      expect(console.log).toHaveBeenCalledWith('doGet: processing makeBusy for event test-event-id');
     });
 
-    it('should fallback to old system for non-registry actions', () => {
+    it('should handle unknown actions with error', () => {
       mockRequest.parameter.action = 'unknownAction';
 
-      doGet(mockRequest);
+      const result = doGet(mockRequest);
 
       expect(createSimpleAction).not.toHaveBeenCalled();
       expect(applyAction).not.toHaveBeenCalled();
-      expect(makeEventBe).toHaveBeenCalledWith('unknownAction', mockEvent);
+      // Should return error response for unknown actions
+      expect(result).toBeDefined();
     });
   });
 

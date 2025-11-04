@@ -1,4 +1,4 @@
-import type { AllIssuesAnalysis, EventWithCalendarId, RawRule } from '../types';
+import type { AllIssuesAnalysis, EventWithCalendarId } from '../types';
 import { eventSummary } from '../utils/formatting';
 import { sendEmail } from './sender';
 import { getCalendarWardenSignature } from '../actions/utils';
@@ -42,7 +42,7 @@ function issueEmailBody(analysis: AllIssuesAnalysis): string {
   if (ruleIssues.length > 0) {
     emailBody += '<h2>Rule Configuration Errors</h2>\n';
     ruleIssues.forEach((issue) => {
-      const ruleError = issue.item as { rule: RawRule; error: Error };
+      const ruleError = issue.item as { rule: unknown; error: Error };
       emailBody += `<p><strong>Error:</strong> ${ruleError.error.message}</p>\n`;
       const ruleJson = JSON.stringify(ruleError.rule);
       emailBody += `<p><strong>Rule:</strong> <code>${ruleJson}</code></p>\n\n`;

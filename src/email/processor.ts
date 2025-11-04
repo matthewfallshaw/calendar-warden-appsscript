@@ -1,7 +1,8 @@
 // EventWithCalendarId type is used in function signatures
-import { GmailTags, ACTION_MAKE_FREE, ACTION_MAKE_BUSY } from '../config/constants';
+import { GmailTags } from '../config/constants';
 import { getCalendarEvent } from '../calendar/events';
-import { makeEventBe } from '../rules/actions';
+import { createSimpleAction, applyAction } from '../actions/utils';
+import { ACTION_TYPE } from '../actions/registry';
 
 /**
  * Check email account for flagged events.
@@ -34,19 +35,21 @@ export function checkEmailAccount(): void {
           // make free or busy and replace with TAG_MADE_FREE|BUSY label
           if (event) {
             if (tag === GmailTags.MakeFree) {
-              Logger.log(`email: processing TAG_MAKE_FREE for event ${eventId}`);
-              makeEventBe(ACTION_MAKE_FREE, event);
+              console.log(`email: processing TAG_MAKE_FREE for event ${eventId}`);
+              const action = createSimpleAction(ACTION_TYPE.makeFree);
+              const result = applyAction(action, event);
               console.info({
                 'From checkEmailAccount:':
-                  `Event ${event.htmlLink} made free ` +
+                  `Event ${result.event.htmlLink} made free ` +
                   `(from email subject:\"${message.getSubject()}\")`,
               });
             } else {
-              Logger.log(`email: processing TAG_MAKE_BUSY for event ${eventId}`);
-              makeEventBe(ACTION_MAKE_BUSY, event);
+              console.log(`email: processing TAG_MAKE_BUSY for event ${eventId}`);
+              const action = createSimpleAction(ACTION_TYPE.makeBusy);
+              const result = applyAction(action, event);
               console.info({
                 'From checkEmailAccount:':
-                  `Event ${event.htmlLink} made busy ` +
+                  `Event ${result.event.htmlLink} made busy ` +
                   `(from email subject:\"${message.getSubject()}\")`,
               });
             }

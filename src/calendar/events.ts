@@ -1,5 +1,5 @@
-import type { EventWithCalendarId } from '../types';
 import { MAX_EVENTS_TO_FETCH } from '../config/constants';
+import type { EventWithCalendarId } from '../types';
 
 function withCalendarId(
   calendarId: string,
@@ -69,7 +69,7 @@ export function patchCalendarEvent(event: EventWithCalendarId): EventWithCalenda
     event.calendarId,
     es.patch(event, event.calendarId, event.id as string)
   );
-  Logger.log(`event: ${event.id} patched (transparency: ${event.transparency})`);
+  console.log(`event: ${event.id} patched (transparency: ${event.transparency})`);
   return result;
 }
 

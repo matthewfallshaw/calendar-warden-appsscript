@@ -1,6 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { ACTION_REGISTRY, ActionSchema, ACTION_TYPE, type ActionType } from '../../src/actions/registry';
-import type { Action } from '../../src/actions/Action';
 import type { EventWithCalendarId } from '../../src/types';
 
 describe('ACTION_REGISTRY', () => {
@@ -30,7 +29,7 @@ describe('ACTION_REGISTRY', () => {
     });
 
     it('should have consistent ActionType union', () => {
-      const actionTypes: ActionType[] = ['makeFree', 'makeBusy', 'removeAlerts'];
+      const actionTypes: ActionType[] = ['makeFree', 'makeBusy', 'removeAlerts', 'notify', 'sync'];
       const registryKeys = Object.keys(ACTION_REGISTRY);
       
       expect(registryKeys.sort()).toEqual(actionTypes.sort());

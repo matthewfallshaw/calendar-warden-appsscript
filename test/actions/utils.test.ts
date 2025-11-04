@@ -1,6 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { applyAction, createSimpleAction } from '../../src/actions/utils';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Action } from '../../src/actions/Action';
+import { applyAction, createSimpleAction } from '../../src/actions/utils';
 import type { EventWithCalendarId } from '../../src/types';
 
 // Mock dependencies
@@ -58,7 +58,7 @@ describe('action utils', () => {
 
     it('should not patch event when no changes detected', () => {
       mockAction.transform = vi.fn((event) => event); // No changes
-      
+
       applyAction(mockAction, mockEvent);
 
       expect(patchCalendarEvent).not.toHaveBeenCalled();
@@ -100,7 +100,7 @@ describe('action utils', () => {
 
     it('should not modify event logging when no changes detected', () => {
       mockAction.transform = vi.fn((event) => event); // No changes
-      
+
       const result = applyAction(mockAction, mockEvent);
 
       expect(result.event.extendedProperties).toBeUndefined();
@@ -108,8 +108,9 @@ describe('action utils', () => {
     });
 
     it('should update existing log block if present', () => {
-      mockEvent.description = 'Test description\n\n[[ Calendar Warden actions:\n  - 2023-01-01: previous action\n\n  <link>\n]]';
-      
+      mockEvent.description =
+        'Test description\n\n[[ Calendar Warden actions:\n  - 2023-01-01: previous action\n\n  <link>\n]]';
+
       const result = applyAction(mockAction, mockEvent);
 
       expect(result.event.description).toContain('previous action');
@@ -146,7 +147,7 @@ describe('action utils', () => {
   describe('deep equality checking', () => {
     it('should detect no changes when objects are identical', () => {
       mockAction.transform = vi.fn((event) => event);
-      
+
       applyAction(mockAction, mockEvent);
 
       expect(patchCalendarEvent).not.toHaveBeenCalled();
@@ -154,18 +155,18 @@ describe('action utils', () => {
 
     it('should detect changes when objects are different', () => {
       mockAction.transform = vi.fn((event) => ({ ...event, transparency: 'transparent' }));
-      
+
       applyAction(mockAction, mockEvent);
 
       expect(patchCalendarEvent).toHaveBeenCalled();
     });
 
     it('should detect nested changes', () => {
-      mockAction.transform = vi.fn((event) => ({ 
-        ...event, 
-        reminders: { useDefault: false } 
+      mockAction.transform = vi.fn((event) => ({
+        ...event,
+        reminders: { useDefault: false },
       }));
-      
+
       applyAction(mockAction, mockEvent);
 
       expect(patchCalendarEvent).toHaveBeenCalled();

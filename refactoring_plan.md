@@ -6,6 +6,8 @@ Transform the current hardcoded + simple rules system into a recursive matcher s
 
 **Core Philosophy**: Replace inheritance and switch statements with data-driven capability records. Each action is described by a single "spec" object colocated with its schema and behavior. The system looks up specs in a central registry rather than hard-coding knowledge in switches.
 
+Do not attempt to maintain "legacy" support for old installs, configuration, etc. The user working with you on this document is likely the sole user of this code. Keep the code simple, as if we were writing it from scratch.
+
 **Key Benefits**:
 
 - Eliminates all switch statements and discriminated union type guards
@@ -109,6 +111,7 @@ export const ActionSchema = z.union(Object.values(ACTION_REGISTRY));
 import { eventActionLink, eventActionURL } from '../utils/formatting';
 import { ACTION_TYPE } from './registry';
 
+// TODO: Original code → aborted refactoring → new idea. This schema is still aborted refactoring.
 export const makeFreeSchema: ActionSchema = z.literal(ACTION_TYPE.makeFree).transform(
   (invocation): Action => ({
     type: ACTION_TYPE.makeFree,
@@ -132,6 +135,7 @@ export const makeFreeSchema: ActionSchema = z.literal(ACTION_TYPE.makeFree).tran
 );
 
 // src/actions/remove-alerts.ts
+// TODO: Original code → aborted refactoring → new idea. This schema is still aborted refactoring.
 export const removeAlertsSchema: ActionSchema = z.literal(ACTION_TYPE.removeAlerts).transform(
   (invocation): Action => ({
     type: ACTION_TYPE.removeAlerts,
@@ -144,6 +148,7 @@ export const removeAlertsSchema: ActionSchema = z.literal(ACTION_TYPE.removeAler
 );
 
 // src/actions/notify.ts
+// TODO: Original code → aborted refactoring → new idea. This schema is still aborted refactoring.
 export const notifySchema: ActionSchema = z
   .object({
     type: z.literal(ACTION_TYPE.notify),
@@ -288,6 +293,7 @@ function evaluateMatcher(matcher: Matcher, event: EventWithCalendarId): boolean 
 ### 3.1 Unified Action Application
 
 ```typescript
+// TODO: Original code → aborted refactoring → new idea. This code is still aborted refactoring.
 /**
  * Apply an action to an event with automatic logging and persistence
  * Action objects contain all user configuration baked into their functions
@@ -309,7 +315,7 @@ function applyAction(action: Action, event: EventWithCalendarId): Report {
   action.sideEffect?.(persistedEvent);
 
   // 5. Log the action for debugging/monitoring
-  console.log(
+  Logger.log(
     `Applied ${action.type} to event ${event.id}: ${action.eventLogTemplate(persistedEvent)}`
   );
 
@@ -345,6 +351,7 @@ const LOG_BLOCK_PATTERN = /\[\[ Calendar Warden actions:(.*?)\]\]/s;
 /**
  * Add log entry to event's Extended Properties (canonical) and description log block (user visibility)
  */
+// TODO: Original code → aborted refactoring → new idea. This code is still aborted refactoring.
 function addEventLog(event: EventWithCalendarId, logEntry: string): EventWithCalendarId {
   const timestamp = new Date().toISOString();
   const logLine = `- ${timestamp}: ${logEntry}`;
@@ -949,4 +956,308 @@ Note: You're welcome to argue with the user if any of these policies seems overl
 ## 12. Later feature enhancements
 
 1. Recurring event cancelled or altered instances, if not addressed by this work
-2. Gmail in-email action links (Am I correctly remembering that Gmail offers an API for that? It's annoying to have to launch a new page to take an action, and a simple button that didn't open a new browser page would be preferred.)
+2. **Gmail Action Requests for In-Email Actions** ✨
+
+### 12.2 Gmail Action Requests Implementation
+
+**Documentation**: [Handling Action Requests](https://developers.google.com/workspace/gmail/markup/actions/handling-action-requests)
+
+**Current State**: Action links in emails open new browser pages via `doGet()` handler, requiring disruptive page navigation.
+
+**Goal**: Replace HTML links with Gmail Action Request buttons that execute actions directly in Gmail UI without page navigation.
+
+#### 12.2.1 Architecture Changes
+
+**Email Markup Requirements:**
+- Add JSON-LD schema markup to notification emails
+- Support `ConfirmAction` types for makeFree/makeBusy actions
+- Include `HttpActionHandler` with action endpoint URLs
+
+**Example Email Structure:**
+```html
+<html>
+<head>
+  <script type="application/ld+json">
+  {
+    "@context": "http://schema.org",
+    "@type": "EmailMessage",
+    "potentialAction": [
+      {
+        "@type": "ConfirmAction",
+        "name": "Mark Free",
+        "handler": {
+          "@type": "HttpActionHandler",
+          "url": "https://script.google.com/...?action=makeFree&calendarId=...&eventId=..."
+        }
+      },
+      {
+        "@type": "ConfirmAction",
+        "name": "Mark Busy",
+        "handler": {
+          "@type": "HttpActionHandler",
+          "url": "https://script.google.com/...?action=makeBusy&calendarId=...&eventId=..."
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <!-- Existing email content, HTML links removed -->
+</body>
+</html>
+```
+
+#### 12.2.2 Security Implementation
+
+**Request Verification** (required for Gmail Action Requests):
+```typescript
+// In src/web/handlers.ts or new src/web/action-verification.ts
+
+function verifyGmailActionRequest(request: GoogleAppsScript.Events.DoGet): boolean {
+  // 1. Verify User Agent
+  const userAgent = request.parameter['User-Agent'] || request.headers?.['User-Agent'];
+  const expectedUA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/1.0 (KHTML, like Gecko; Gmail Actions)';
+  if (userAgent !== expectedUA) {
+    console.log('Invalid user agent for Gmail action');
+    return false;
+  }
+
+  // 2. Verify Bearer Token (extract from Authorization header)
+  const authHeader = request.headers?.['Authorization'];
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    console.log('Missing or invalid bearer token');
+    return false;
+  }
+
+  const bearerToken = authHeader.substring(7);
+  // Verify token with Google's OAuth validation endpoint
+  // https://developers.google.com/identity/protocols/oauth2/web-server#tokeninfo
+
+  return true;
+}
+```
+
+**Update doGet() Handler:**
+```typescript
+export function doGet(e: GoogleAppsScript.Events.DoGet): GoogleAppsScript.HTML.HtmlOutput {
+  const params = extractRequestParams(e.parameter);
+
+  // Gmail Action Request path
+  if (params.action && isGmailActionRequest(e)) {
+    if (!verifyGmailActionRequest(e)) {
+      return generateErrorResponse(401, 'Unauthorized');
+    }
+
+    const action = createSimpleAction(params.action);
+    const event = getCalendarEvent(params.calendarId, params.eventId);
+    const result = applyAction(action, event);
+
+    // Return 200 OK response (Gmail expects minimal response)
+    return generateGmailActionResponse(result.event, params.action);
+  }
+
+  // Handle other web requests...
+}
+```
+
+#### 12.2.3 Template System Updates
+
+**Update Action Template Generators:**
+```typescript
+// In src/actions/make-free.ts and make-busy.ts
+
+templateGenerators: (event: EventWithCalendarId) => ({
+  [`action.${ACTION_TYPE}.schema`]: eventActionSchema(ACTION_TYPE, event),
+  // Remove old link/url generators
+}),
+```
+
+**New Utility Function:**
+```typescript
+// In src/utils/formatting.ts
+
+export function eventActionSchema(action: ActionType, event: EventWithCalendarId): string {
+  return JSON.stringify({
+    "@type": "ConfirmAction",
+    "name": action === ACTION_TYPE.makeFree ? "Mark Free" : "Mark Busy",
+    "handler": {
+      "@type": "HttpActionHandler",
+      "url": eventActionURL(action, event)
+    }
+  });
+}
+```
+
+**Update Email Generation:**
+```typescript
+// In src/email/templates.ts or notification service
+
+function wrapEmailWithActionSchema(htmlBody: string, actions: string[]): string {
+  return `
+<html>
+<head>
+  <script type="application/ld+json">
+  {
+    "@context": "http://schema.org",
+    "@type": "EmailMessage",
+    "potentialAction": [${actions.join(',\n      ')}]
+  }
+  </script>
+</head>
+<body>
+  ${htmlBody}
+</body>
+</html>
+  `;
+}
+```
+
+#### 12.2.4 Code Cleanup
+
+**Remove Old HTML Link Functions:**
+- Remove `eventActionLink()` from formatting.ts (replaced by schema)
+- Update `eventSummary()` to remove action link generation
+- Clean up template variables that referenced `.link` properties
+
+#### 12.2.5 Testing Requirements
+
+1. **Manual Gmail Testing:**
+   - Send test notifications to Gmail account
+   - Verify action buttons appear in Gmail UI
+   - Test actions execute correctly
+
+2. **Security Testing:**
+   - Verify bearer token validation
+   - Test rejection of requests without proper auth
+   - Ensure user agent checking works
+
+3. **Response Validation:**
+   - Confirm 200 OK responses for successful actions
+   - Test error codes (400, 401, 404)
+   - Verify Gmail displays appropriate feedback
+
+#### 12.2.6 Implementation Order
+
+1. Add JSON-LD schema generation utilities
+2. Update email templates to include action schemas
+3. Remove old HTML link generation code
+4. Implement request verification in doGet()
+5. Add Gmail-specific response handlers
+6. Test with real Gmail account
+7. Document schema.org markup requirements
+
+#### 12.2.7 Limitations & Considerations
+
+- **Gmail Only**: Action buttons only work in Gmail
+- **Schema.org Evolution**: Some schemas still in standardization, may change
+- **Security Overhead**: Bearer token verification adds complexity
+- **Testing Challenges**: Requires real Gmail account for full testing
+- **Documentation**: Limited official examples beyond ConfirmAction
+
+#### 12.2.8 Future Enhancements
+
+- Support for more complex action types (ViewAction, SaveAction)
+- Parameterized actions (e.g., "Postpone for X hours")
+- Action response feedback in Gmail UI
+- Analytics tracking for action usage
+
+---
+
+## 🔄 IMPLEMENTATION PROGRESS
+
+### ✅ COMPLETED PHASES
+
+**PHASE 1: ActionSpec Infrastructure** ✅ COMPLETE
+
+- ✅ Built complete ActionSpec registry system with type-safe auto-generation
+- ✅ Implemented unified applyAction() function with automatic logging
+- ✅ Achieved Policy 5 compliance (single-location action registration)
+- ✅ Updated web handlers to use new action system
+- ✅ All basic actions (makeFree, makeBusy, removeAlerts) working
+
+**PHASE 2: Rule System Updates** ✅ COMPLETE
+
+- ✅ Created recursive matcher system (PrimitiveMatcher, RecursiveMatcher types)
+- ✅ Built evaluateRecursiveMatcher() function supporting boolean logic (and, or, not)
+- ✅ Updated Rule structure with new recursive matchers and ActionSchema
+- ✅ ELIMINATED ALL LEGACY COMPATIBILITY CODE - System now works as if built from scratch
+- ✅ Comprehensive cleanup: removed 6+ legacy files, simplified all type definitions
+- ✅ Fixed TypeScript configuration to properly handle all files with ESLint
+
+**PHASE 3: Template System** ✅ COMPLETE
+
+- ✅ Implemented buildTemplateContext() and processTemplate() functions in `src/utils/templates.ts`
+- ✅ Added comprehensive template key validation system in `src/utils/template-validation.ts`
+- ✅ Created template generators for actions with dynamic context building
+- ✅ Integrated template validation with rule validation system
+- ✅ Added getAvailableTemplateKeys() function for validation feedback
+- ✅ All template placeholders properly validated against available context
+
+**PHASE 4: Advanced Actions** ✅ COMPLETE
+
+- ✅ Implemented notify action with full template support in `src/actions/notify.ts`
+- ✅ Implemented sync action with Extended Properties tracking in `src/actions/sync.ts`
+- ✅ Added cross-calendar sync operations with loop prevention
+- ✅ Integrated notification service in `src/notifications/service.ts`
+- ✅ Added Notifiable interface and error handling system
+- ✅ Extended Properties tracking for sync source/destination management
+- ✅ Event change detection and sync update handling
+
+**PHASE 5: Migration and Cleanup** ❌ **INCOMPLETE**
+
+- ✅ Converted hardcoded rule in processor.ts (lines 54-60) to configuration-driven system
+- ❌ **CRITICAL GAP**: Rule validation errors are NOT sent through Notifiable interface (TODO at processor.ts:57 remains)
+- ❌ Missing comprehensive validation error email body generation - errors only logged to console
+- ✅ Removed all hardcoded action logic from processor
+- ✅ System now fully data-driven and configuration-based
+
+**PHASE 6: Review**
+
+- Review all code against this document and particularly our policies.
+- Ensure all tests pass, none are skipped, and review the tests against this doc — all important functionality should be verfied in the tests.
+- Ensure `npm run check` passes.
+
+### ⚠️ PROJECT STATUS: **CRITICAL GAP IDENTIFIED**
+
+**ISSUE**: Despite claims of completion, rule validation errors create a silent failure mode that violates Policy #4. Users will not receive notifications about configuration errors, leading to system failures going unnoticed.
+
+### 📋 OUTSTANDING TODO MARKERS
+
+Based on comprehensive TODO analysis, the following items require attention:
+
+**Critical Implementation Gap:**
+
+- `src/calendar/processor.ts:57` - Rule validation errors not sent through nag system (Policy #4 violation)
+
+**Architectural Improvements Needed:**
+
+- `src/notifications/nag.ts:5-9` - Primitive rule UID generation (needs proper hashing)
+- `src/rules/parser.ts:4-10` - Manual error handling should use Zod transforms
+- `src/actions/utils.ts:42` - SimpleActionType should be auto-generated from registry
+
+**Quick Fixes:**
+
+- `src/actions/utils.ts:114` - Replace deepEqual with Lodash implementation
+- `src/utils/helpers.ts:1` - Add type assertion version of assert function
+- `src/types/http.ts:32` - Clean up Properties interface documentation
+- `src/types/calendar.ts:4` - Investigate GAS type inheritance optimization
+- `src/rules/storage.ts:12-14` - Consider direct Zod string parsing
+
+**Test Coverage Issues:**
+
+- 9 skipped processor tests need updating for new notification systems
+- Missing test coverage for rule validation error notifications
+
+**Quality Metrics (Current State):**
+
+- ✅ 51 tests passing, 9 legacy tests skipped (needs update)
+- ✅ Zero errors, zero warnings in linting, formatting, and type checking
+- ❌ Policy #4 violation: Rule validation errors not sent to user
+- ✅ Clean architecture with no backward compatibility overhead
+- ✅ Registry-driven system eliminates all switch statements
+- ✅ Complete template system with validation and error handling
+- ✅ Cross-calendar sync with loop prevention
+- ✅ Automatic event logging to Extended Properties and description blocks
+
+The Calendar Warden refactoring established a solid data-driven architecture but has a critical gap in error notification that must be addressed to prevent silent failures.
