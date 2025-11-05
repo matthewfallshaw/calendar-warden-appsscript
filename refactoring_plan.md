@@ -1,526 +1,98 @@
-# Rules & Actions System Refactoring Plan
+# Refactoring Plan
 
-Transform the current hardcoded + simple rules system into a recursive matcher system with notification templates and cross-calendar sync capabilities using a data-driven ActionSpec registry pattern.
+## 1) Architecture at a Glance
 
-## Overview
+- **Rules**: Declarative conditions/matchers + (templated) notifiables + (templated) actions.
+- **Actions**: Pure transformations on events plus optional side‑effects, executed via **Jobs**.
+- **Capabilities**: Providers that encapsulate system integrations (Calendar, Gmail, etc.). Provide typed helpers, template keys, and notifiable senders.
+- **Runner**: Evaluates rules over candidate events, instantiates jobs, executes actions, and records audit logs.
+- **No hardcoded rules**: _All_ event changes and notifications are triggered by **Rules**.
 
-**Core Philosophy**: Replace inheritance and switch statements with data-driven capability records. Each action is described by a single "spec" object colocated with its schema and behavior. The system looks up specs in a central registry rather than hard-coding knowledge in switches.
+### Testability as Core Design Goal
 
-Do not attempt to maintain "legacy" support for old installs, configuration, etc. The user working with you on this document is likely the sole user of this code. Keep the code simple, as if we were writing it from scratch.
+**This architecture enables comprehensive testing without Google Apps Script infrastructure.** Testing IO in Google Apps Script is painful and slow, so we separate pure logic from IO operations:
 
-**Key Benefits**:
+- **Pure Functions** (fast, no mocks needed):
+  - Matcher evaluation: `evaluateMatcher(matcher, event) => boolean`
+  - Action transforms: `action(event) => ActionResult` (no IO, just data transformation)
+  - Template processing: `processTemplate(template, context) => string`
+  - Event log building: `addEventLog(event, message) => EventWithCalendarId` (pure data transformation)
 
-- Eliminates all switch statements and discriminated union type guards
-- Colocation of schema, behavior, templates, and logging
-- Type-safe action types derived from registry
-- Easy to add new actions without touching core logic
-- Automatic event logging and change detection
+- **Deferred IO via Jobs** (testable with mock Capabilities):
+  - Calendar operations (`patch`, `insert`, `upcoming`)
+  - Email sending
+  - External API calls
+  - All IO isolated behind `Capabilities` interface for easy mocking
 
-## 1. ActionSpec Registry Architecture
+- **Test-Driven Development Required**: All implementation must be test-driven. Write tests first for pure functions, then implement. This ensures correctness and prevents regressions during migration from current synchronous architecture.
 
-### 1.1 File Organization
+---
 
-```
-src/actions/
-├── Action.ts            # Interface definitions and types
-├── registry.ts          # Manual registry and exports
-├── make-free.ts         # makeFreeSpec export
-├── make-busy.ts         # makeBusySpec export
-├── remove-alerts.ts     # removeAlertsSpec export
-├── notify.ts           # notifySpec export
-├── sync.ts             # syncSpec export
-└── utils.ts            # Shared action utilities
-```
+## 2) Rules & Matchers
 
-### 1.2 Core Types and Interfaces
+### 2.1 Matcher Model
 
-```typescript
-// IMPORTANT: this code for explanation only - this type is never used, and details should be defined in the individual Action implementations at src/actions/<action name>.ts
+```ts
+// Transparency constants (P5 compliance)
+export const TRANSPARENCY = {
+  transparent: 'transparent',
+  opaque: 'opaque',
+} as const;
 
-// ActionInvocation - raw JSON DSL from user configuration
-type ActionInvocation =
-  | 'makeFree'
-  | 'makeBusy'
-  | 'removeAlerts'
-  | {
-      type: 'notify';
-      template: string;
-      subject?: string;
-    }
-  | {
-      type: 'sync';
-      targetCalendarId: string;
-      excludeFields?: string[];
-      summaryTransform?: string;
-      descriptionTransform?: string;
-      eventLogTemplate?: string;
-    };
-```
+export type TransparencyValue = (typeof TRANSPARENCY)[keyof typeof TRANSPARENCY];
 
-```typescript
-// src/actions/Action.ts
-
-// Action - fully configured, ready-to-use result with user config baked into functions
-interface Action {
-  type: string;
-  transform: (event: EventWithCalendarId) => EventWithCalendarId;
-  sideEffect?: (event: EventWithCalendarId) => void;
-
-  // Representations of the Action on an Event, used by e.g. notifications
-  templateGenerators?: (event: EventWithCalendarId) => Record<string, string>;
-
-  // All changed or generated Events must output user visible logs. This template generates those logs.
-  eventLogTemplate: (event: EventWithCalendarId) => string;
-}
-
-// ActionSchemaType - Type constraint ensuring all registry entries output Action objects
-type ActionSchemaType = z.ZodType<Action>;
-```
-
-### 1.3 Registry Pattern and Usage
-
-```typescript
-// src/actions/registry.ts
-import { makeFreeSchema } from './make-free';
-import { makeBusySchema } from './make-busy';
-import { removeAlertsSchema } from './remove-alerts';
-import { notifySchema } from './notify';
-import { syncSchema } from './sync';
-
-export const ACTION_REGISTRY = {
-  makeFree: makeFreeSchema,
-  makeBusy: makeBusySchema,
-  removeAlerts: removeAlertsSchema,
-  notify: notifySchema,
-  sync: syncSchema,
-} as const satisfies Record<string, ActionSchemaType>;
-
-export type ActionType = keyof typeof ACTION_REGISTRY;
-
-export const ACTION_TYPE = Object.fromEntries(
-  (Object.keys(ACTION_REGISTRY) as ActionType[]).map((key) => [key, key])
-) as { [K in ActionType]: K };
-
-export const ActionSchema = z.union(Object.values(ACTION_REGISTRY));
-```
-
-### 1.4 Action Schema Implementation Examples
-
-```typescript
-// src/actions/make-free.ts
-import { eventActionLink, eventActionURL } from '../utils/formatting';
-import { ACTION_TYPE } from './registry';
-
-// TODO: Original code → aborted refactoring → new idea. This schema is still aborted refactoring.
-export const makeFreeSchema: ActionSchema = z.literal(ACTION_TYPE.makeFree).transform(
-  (invocation): Action => ({
-    type: ACTION_TYPE.makeFree,
-    transform: (event: EventWithCalendarId) => {
-      if (event.transparency === 'transparent' && !event.description?.includes('[busy]')) {
-        return event; // No change needed
-      }
-
-      let transformed = { ...event, transparency: 'transparent' as const };
-      if (transformed.description?.includes('[busy]')) {
-        transformed.description = transformed.description.replace(/\n?\[busy\]/, '');
-      }
-      return transformed;
-    },
-    eventLogTemplate: (_event: EventWithCalendarId) => 'made free',
-    templateGenerators: (event: EventWithCalendarId) => ({
-      [`action.${ACTION_TYPE.makeFree}.link`]: eventActionLink(ACTION_TYPE.makeFree, event),
-      [`action.${ACTION_TYPE.makeFree}.url`]: eventActionURL(ACTION_TYPE.makeFree, event),
-    }),
-  })
-);
-
-// src/actions/remove-alerts.ts
-// TODO: Original code → aborted refactoring → new idea. This schema is still aborted refactoring.
-export const removeAlertsSchema: ActionSchema = z.literal(ACTION_TYPE.removeAlerts).transform(
-  (invocation): Action => ({
-    type: ACTION_TYPE.removeAlerts,
-    transform: (event: EventWithCalendarId) => ({
-      ...event,
-      reminders: { useDefault: false },
-    }),
-    eventLogTemplate: (_event: EventWithCalendarId) => 'alerts removed',
-  })
-);
-
-// src/actions/notify.ts
-// TODO: Original code → aborted refactoring → new idea. This schema is still aborted refactoring.
-export const notifySchema: ActionSchema = z
-  .object({
-    type: z.literal(ACTION_TYPE.notify),
-    template: z.string().min(1, 'Template cannot be empty'),
-    subject: z.string().optional(),
-  })
-  .transform(
-    (invocation): Action => ({
-      type: ACTION_TYPE.notify,
-      transform: (event: EventWithCalendarId) => event, // Notify doesn't modify event
-      sideEffect: (event: EventWithCalendarId) => {
-        // Build a minimal context for template processing
-        // Note: Full rule context not available here, only event and invocation data
-        const context: Record<string, string> = {
-          'event.summary': event.summary || '',
-          'event.description': event.description || '',
-          'event.location': event.location || '',
-          'calendar.name': getCalendarName(event.calendarId),
-          // Add other basic event properties as needed
-        };
-
-        const emailBody = processTemplate(invocation.template, context);
-        const subject = invocation.subject
-          ? processTemplate(invocation.subject, context)
-          : `Calendar Warden: ${event.summary}`;
-
-        const notification: Notifiable = {
-          type: 'eventNotification',
-          id: `event-${event.calendarId}-${event.id}`,
-          message: subject,
-          emailBody: emailBody + getCalendarWardenSignature(),
-          timestamp: new Date(),
-        };
-
-        addNotification(notification);
-      },
-      eventLogTemplate: (event: EventWithCalendarId) => {
-        const subject = invocation.subject || 'Calendar Warden notification';
-        return `notification sent: ${subject}`;
-      },
-    })
-  );
-```
-
-## 2. Core Data Structure Changes
-
-### 2.1 New Rule Structure
-
-Rule Architecture:
-
-1. User writes ActionInvocations in JSON DSL (either strings or objects)
-2. RulesSchema.parse() transforms ActionInvocations → Actions (with user config baked in)
-3. applyAction() uses the ready-to-use Action functions
-
-```typescript
-interface Rule {
-  calendarId: RegExp; // Regex pattern for matching calendar IDs
-  name: string; // For notification grouping: "Fallabria events not marked free|busy"
-  matcher: Matcher; // Recursive boolean logic for event matching
-  actions: Action[]; // Array of baked Actions (output of RulesSchema.parse())
-  continue?: boolean; // If true, continue processing other rules after match (default: false)
-}
-
-// Example Rule JSON showing ActionInvocation formats:
-/*
-{
-  "calendarId": "work@company\\.com",
-  "name": "Work calendar events must be marked",
-  "matcher": {"transparency": "opaque"},
-  "actions": [
-    "makeFree",  // Simple ActionInvocation - just the type string
-    {           // Complex ActionInvocation - full configuration
-      "type": "notify",
-      "template": "Event '{{event.summary}}' needs attention",
-      "subject": "{{calendar.name}}: Action required"
-    }
-  ]
-}
-*/
-```
-
-### 2.2 Recursive Matcher System
-
-```typescript
-type PrimitiveMatcher = {
+// Primitive fields only — keep this simple for now.
+export type PrimitiveMatcher = {
   summaryRegex?: RegExp;
   descriptionRegex?: RegExp;
-  transparency?: 'transparent' | 'opaque';
-  // add any required other basic tests that can be applied to EventWithCalendarIds
+  transparency?: TransparencyValue;
 };
 
-type Matcher = PrimitiveMatcher | { and: Matcher[] } | { or: Matcher[] } | { not: Matcher };
+export type Matcher = PrimitiveMatcher | { and: Matcher[] } | { or: Matcher[] } | { not: Matcher };
 
-/**
- * Evaluate a matcher against an event
- */
-function evaluateMatcher(matcher: Matcher, event: EventWithCalendarId): boolean {
-  // Handle composite matchers
-  if ('and' in matcher) {
-    return matcher.and.every((subMatcher) => evaluateMatcher(subMatcher, event));
-  }
-
-  if ('or' in matcher) {
-    return matcher.or.some((subMatcher) => evaluateMatcher(subMatcher, event));
-  }
-
-  if ('not' in matcher) {
-    return !evaluateMatcher(matcher.not, event);
-  }
-
-  // Handle primitive matcher (TypeScript knows this is PrimitiveMatcher after the above checks)
-  const primitive = matcher;
-
-  // Check summary regex
-  if (primitive.summaryRegex && event.summary) {
-    if (!primitive.summaryRegex.test(event.summary)) {
-      return false;
-    }
-  }
-
-  // Check description regex
-  if (primitive.descriptionRegex && event.description) {
-    if (!primitive.descriptionRegex.test(event.description)) {
-      return false;
-    }
-  }
-
-  // Check transparency
-  if (primitive.transparency) {
-    if (event.transparency !== primitive.transparency) {
-      return false;
-    }
-  }
-
-  // If we get here, all specified conditions matched
-  return true;
+// Side‑effect‑free evaluation
+export function evaluateMatcher(m: Matcher, e: EventWithCalendarId): boolean {
+  /* unchanged */
 }
 ```
 
-## 3. Registry-Driven Action Processing
+Notes:
 
-### 3.1 Unified Action Application
+- **Calendar scoping** is handled at the Rule level via `calendarId: RegExp` field (see §2.2).
+- **Attendees/guest safety** is handled in Actions (see §9 Sync).
 
-```typescript
-// TODO: Original code → aborted refactoring → new idea. This code is still aborted refactoring.
-/**
- * Apply an action to an event with automatic logging and persistence
- * Action objects contain all user configuration baked into their functions
- */
-function applyAction(action: Action, event: EventWithCalendarId): Report {
-  // 1. Transform the event (pure function with user config baked in)
-  const transformedEvent = action.transform(event);
+#### Testing Matchers
 
-  // 2. Add automatic event logging if anything changed (use deep equality check)
-  const eventChanged = !deepEqual(transformedEvent, event);
-  const loggedEvent = eventChanged
-    ? addEventLog(transformedEvent, action.eventLogTemplate(transformedEvent))
-    : transformedEvent;
+Matchers are pure functions (no IO, no side effects) - test them directly without any GAS infrastructure. Write tests first (TDD), then implement.
 
-  // 3. Persist changes if needed
-  const persistedEvent = eventChanged ? patchCalendarEvent(loggedEvent) : loggedEvent;
+### 2.2 Rule Schema
 
-  // 4. Run side effects (notification sending, sync operations, etc.)
-  action.sideEffect?.(persistedEvent);
-
-  // 5. Log the action for debugging/monitoring
-  Logger.log(
-    `Applied ${action.type} to event ${event.id}: ${action.eventLogTemplate(persistedEvent)}`
-  );
-
-  return { event: persistedEvent };
-}
-
-// Helper function for proper object equality checking
-function deepEqual(obj1: any, obj2: any): boolean {
-  return JSON.stringify(obj1) === JSON.stringify(obj2);
-  // Check: does JSON.stringify return a deterministic ordering? I think this has to be a more complicated implementation than this.
-}
-
-/**
- * Factory function for web handlers that only have actionType string
- * Used when doGet() receives simple action requests via URL parameters
- */
-function createSimpleAction(actionType: ActionType): Action {
-  return ACTION_REGISTRY[actionType].parse(actionType);
-}
-
-function getCalendarWardenSignature(): string {
-  return `\n\n<hr><p><em>This message was sent by CalendarWarden</em></p><p><a href="${getProperty('selfLink')}">View CalendarWarden Script</a></p>`;
-}
+```ts
+export type Rule = {
+  calendarId: RegExp; // Regex pattern for matching calendar IDs
+  name: string;
+  matcher: Matcher;
+  actions: ActionSpec[];
+  notifiables?: NotifiableSpec[];
+  continue?: boolean; // default false - stop processing on first match
+};
 ```
 
-### 3.2 Automatic Event Logging
+### 2.3 Ruleset Validation with Partial Success
 
-```typescript
-// Constants for event logging
-const CALENDAR_WARDEN_LOG_PROPERTY = 'calendarWarden.log';
-const LOG_BLOCK_PATTERN = /\[\[ Calendar Warden actions:(.*?)\]\]/s;
+Rules are validated individually to allow partial success - some rules can work even if others are invalid.
 
-/**
- * Add log entry to event's Extended Properties (canonical) and description log block (user visibility)
- */
-// TODO: Original code → aborted refactoring → new idea. This code is still aborted refactoring.
-function addEventLog(event: EventWithCalendarId, logEntry: string): EventWithCalendarId {
-  const timestamp = new Date().toISOString();
-  const logLine = `- ${timestamp}: ${logEntry}`;
-
-  // Add to Extended Properties for canonical logging using structured JSON
-  const updatedEvent = { ...event };
-  if (!updatedEvent.extendedProperties) {
-    updatedEvent.extendedProperties = { private: {} };
-  }
-
-  // Use JSON structure for machine-readable logging
-  const existingLogJson = updatedEvent.extendedProperties.private?.[CALENDAR_WARDEN_LOG_PROPERTY];
-  const existingLog: string[] = existingLogJson ? JSON.parse(existingLogJson) : [];
-  const updatedLog = [...existingLog, `${timestamp}: ${logEntry}`];
-  updatedEvent.extendedProperties.private![CALENDAR_WARDEN_LOG_PROPERTY] =
-    JSON.stringify(updatedLog);
-
-  // Also add to description log block for user visibility
-  updatedEvent.description = updateDescriptionLogBlock(updatedEvent.description || '', logLine);
-
-  return updatedEvent;
-}
-
-/**
- * Update or create log block in event description
- */
-function updateDescriptionLogBlock(description: string, logLine: string): string {
-  const gasScriptLink = `<link to GAS script: ${getProperty('selfLink')}>`;
-
-  if (LOG_BLOCK_PATTERN.test(description)) {
-    // Update existing log block
-    return description.replace(LOG_BLOCK_PATTERN, (match, existing) => {
-      return `[[ Calendar Warden actions:${existing}\n  ${logLine}\n\n  ${gasScriptLink}\n]]`;
-    });
-  } else {
-    // Add new log block
-    const logBlock = `\n\n[[ Calendar Warden actions:\n  ${logLine}\n\n  ${gasScriptLink}\n]]`;
-    return description + logBlock;
-  }
-}
-```
-
-## 4. Template System
-
-### 4.1 Template Context Builder
-
-```typescript
-/**
- * Creates a context object for template processing.
- */
-function buildTemplateContext(rule: Rule, event: EventWithCalendarId): Record<string, string> {
-  const context: Record<string, string> = {};
-
-  // 1. Add event properties to the context dynamically
-  const eventProps = ['summary', 'description', 'location', 'status', 'transparency'];
-  for (const prop of eventProps) {
-    if (prop in event) {
-      context[`event.${prop}`] = String(event[prop] || '');
-    }
-  }
-  // Add formatted time properties
-  context['event.startTime'] = formatEventTime(event.start);
-  context['event.endTime'] = formatEventTime(event.end);
-  context['event.duration'] = calculateDuration(event);
-
-  // 2. Add rule/calendar context
-  context['rule.name'] = rule.name;
-  context['calendar.name'] = getCalendarName(event.calendarId);
-
-  // 3. Add template context from actions that provide generators
-  for (const action of rule.actions) {
-    if (action.templateGenerators) {
-      const generators = action.templateGenerators(event);
-      Object.assign(context, generators);
-    }
-  }
-
-  return context;
-}
-
-/**
- * Replaces placeholders in a string with values from the context.
- */
-function processTemplate(template: string, context: Record<string, string>): string {
-  const regex = /\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g;
-  const invalidPlaceholders: string[] = [];
-
-  const result = template.replace(regex, (match, key) => {
-    if (context.hasOwnProperty(key)) {
-      return context[key];
-    } else {
-      invalidPlaceholders.push(key);
-      return match; // Keep original placeholder for error visibility
-    }
-  });
-
-  // Validate that all placeholders were resolved
-  if (invalidPlaceholders.length > 0) {
-    throw new Error(
-      `Template contains invalid placeholders: ${invalidPlaceholders.join(', ')}. ` +
-        `Available placeholders: ${Object.keys(context).join(', ')}`
-    );
-  }
-
-  return result.replace(/\\n/g, '\n'); // Convert escaped newlines to actual newlines
-}
-```
-
-## 5. Rule Validation with Zod
-
-### 5.1 Simplified Schema Definition
-
-```typescript
-import { z } from 'zod';
-import { ActionSchema } from '../actions/registry';
-
-// Transform strings to RegExp objects with validation
-const RegexSchema = z.string().transform((val, ctx) => {
-  try {
-    return new RegExp(val);
-  } catch (e) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: `Invalid regular expression: ${e instanceof Error ? e.message : 'Unknown error'}`,
-    });
-    return z.NEVER;
-  }
-});
-
-// Processed schema with RegExp objects
-const PrimitiveMatcherSchema = z.object({
-  summaryRegex: RegexSchema.optional(),
-  descriptionRegex: RegexSchema.optional(),
-  transparency: z.enum(['transparent', 'opaque']).optional(),
-});
-
-// Recursive matcher schema
-const MatcherSchema: z.ZodType<Matcher> = z.lazy(() =>
-  z.union([
-    PrimitiveMatcherSchema,
-    z.object({ and: z.array(MatcherSchema) }),
-    z.object({ or: z.array(MatcherSchema) }),
-    z.object({ not: MatcherSchema }),
-  ])
-);
-
-// Rule schema - ActionSchema is imported from actions/registry and auto-generated
-const RuleSchema = z.object({
-  calendarId: RegexSchema,
-  name: z.string(),
-  matcher: MatcherSchema,
-  actions: z.array(ActionSchema), // ActionSchema transforms ActionInvocations → Actions
-  continue: z.boolean().optional(),
-});
-
-const RulesSchema = z.array(RuleSchema);
-
-// Infer types from schemas - Rule.actions will be Action[] after transformation
-type Rule = z.infer<typeof RuleSchema>;
-type Rules = z.infer<typeof RulesSchema>;
-```
-
-### 5.2 Template Validation Integration
-
-```typescript
+```ts
 interface RuleValidationResult {
   validRules: Rule[];
   invalidRules: { rule: unknown; errors: ValidationError[]; index: number }[];
   parseError?: string;
+}
+
+interface ValidationError {
+  path: string;
+  message: string;
+  code: string;
 }
 
 function validateRules(rulesData: unknown): RuleValidationResult {
@@ -541,18 +113,7 @@ function validateRules(rulesData: unknown): RuleValidationResult {
     const result = RuleSchema.safeParse(ruleData);
 
     if (result.success) {
-      // Additional template validation for complex actions
-      const templateErrors = validateRuleTemplates(result.data);
-
-      if (templateErrors.length === 0) {
-        validRules.push(result.data);
-      } else {
-        invalidRules.push({
-          rule: ruleData,
-          errors: templateErrors,
-          index,
-        });
-      }
+      validRules.push(result.data);
     } else {
       const validationErrors = result.error.issues.map((issue) => ({
         path: issue.path.join('.'),
@@ -570,53 +131,1024 @@ function validateRules(rulesData: unknown): RuleValidationResult {
 
   return { validRules, invalidRules };
 }
+```
 
-function validateRuleTemplates(rule: Rule): ValidationError[] {
-  const errors: ValidationError[] = [];
-  const availableKeys = getAvailableTemplateKeys(rule);
+**Validation checks:**
 
-  rule.actions.forEach((action, actionIndex) => {
-    if (action.type === 'notify') {
-      const templateErrors = validateTemplateString(action.template, availableKeys);
-      errors.push(
-        ...templateErrors.map((error) => ({
-          path: `actions[${actionIndex}].template`,
-          message: error,
-          code: 'invalid_template',
-        }))
-      );
-    }
+- **Regex compilation**: All regex patterns (calendarId, summaryRegex, descriptionRegex) must compile successfully
+- **Template validation**: Deferred to §14.1 Future Work (simple string replacement for now)
+- **Diagnostics**: Each rule emits per‑rule diagnostics. Invalid rules trigger `RuleValidationError` notifiables with detailed error messages
 
-    if (action.type === 'sync') {
-      // Validate summaryTransform if present
-      if (action.summaryTransform) {
-        const summaryErrors = validateTemplateString(action.summaryTransform, availableKeys);
-        errors.push(
-          ...summaryErrors.map((error) => ({
-            path: `actions[${actionIndex}].summaryTransform`,
-            message: error,
-            code: 'invalid_template',
-          }))
-        );
-      }
+---
 
-      // Validate descriptionTransform if present
-      if (action.descriptionTransform) {
-        const descErrors = validateTemplateString(action.descriptionTransform, availableKeys);
-        errors.push(
-          ...descErrors.map((error) => ({
-            path: `actions[${actionIndex}].descriptionTransform`,
-            message: error,
-            code: 'invalid_template',
-          }))
-        );
-      }
-    }
+## 3) Template System (Simple Implementation)
+
+For now, templates use simple string replacement with `{{placeholder}}` syntax. Advanced template features are deferred to §14 Future Work.
+
+**Current Implementation:**
+
+- `summaryTransform`: Optional string with placeholders like `{{event.summary}}`, `{{calendar.source.name}}`
+- `descriptionTransform`: Optional string with placeholders
+- `eventLogTemplate`: String for log messages
+- **Escaped newlines**: `\n` in templates should be converted to actual newlines
+
+**Available Context Keys:**
+
+- `event.summary`, `event.description`, `event.location`, `event.status`, `event.transparency`
+- `calendar.source.name`, `calendar.source.id`
+- `calendar.target.name`, `calendar.target.id`
+
+**Template processing:**
+
+```ts
+export function processTemplate(template: string, context: Record<string, string>): string {
+  const regex = /\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g;
+
+  const result = template.replace(regex, (match, key) => {
+    return context.hasOwnProperty(key) ? context[key] : match;
   });
 
-  return errors;
+  // Convert escaped newlines to actual newlines
+  return result.replace(/\\n/g, '\n');
+}
+```
+
+---
+
+## 4) Actions & Jobs
+
+### 4.1 Action Pattern
+
+Actions are created by parsing configuration with Zod schemas. Each schema transforms raw config into an `Action` function that, when called with an event, returns an `ActionResult` with the transformed event and deferred Jobs.
+
+```ts
+// The Action function signature
+export type Action = (event: EventWithCalendarId) => ActionResult;
+
+export type ActionResult = {
+  updatedEvent: EventWithCalendarId; // Transformed event (may be unchanged)
+  jobs: Job[]; // Zero or more Jobs to execute
+};
+
+export type Job = {
+  label: string; // Action type for logging
+  maxRetries?: number; // Optional retry count
+  run: (caps: Capabilities) => Promise<void>;
+};
+```
+
+**Example: Simple action (makeFree)**
+
+```ts
+export const makeFreeSchema = z.literal(ACTION_TYPE.makeFree).transform((): Action => {
+  return (event: EventWithCalendarId): ActionResult => {
+    const updatedEvent = { ...event, transparency: TRANSPARENCY.transparent };
+    return {
+      updatedEvent,
+      jobs: [], // No async operations needed
+    };
+  };
+});
+```
+
+**Example: Complex action with Jobs (sync)**
+
+```ts
+export const syncSchema = z
+  .object({
+    type: z.literal(ACTION_TYPE.sync),
+    targetCalendarIds: z.array(z.string()),
+    // ... other config
+  })
+  .transform((cfg): Action => {
+    return (sourceEvent: EventWithCalendarId): ActionResult => {
+      return {
+        updatedEvent: sourceEvent, // sync doesn't mutate source
+        jobs: cfg.targetCalendarIds.map((targetCalId) => ({
+          label: ACTION_TYPE.sync,
+          maxRetries: 2,
+          run: (caps) => runSyncJob(caps, sourceEvent, targetCalId, cfg),
+        })),
+      };
+    };
+  });
+```
+
+#### Testing Actions
+
+Actions are pure transforms that return `ActionResult` synchronously. Test the transform logic (event changes, job generation) without any GAS infrastructure. Jobs containing IO are tested separately with mock Capabilities.
+
+### 4.2 Runner
+
+The Runner processes matched rules, applies actions, and executes jobs:
+
+```ts
+export async function processEvent(
+  event: EventWithCalendarId,
+  rules: Rule[],
+  caps: Capabilities
+): Promise<void> {
+  for (const rule of rules) {
+    if (!matchesRule(event, rule)) continue;
+
+    for (const action of rule.actions) {
+      // Apply action (pure transformation + job generation)
+      const result = action(event);
+      event = result.updatedEvent;
+
+      // Execute jobs (IO operations)
+      for (const job of result.jobs) {
+        try {
+          await job.run(caps);
+        } catch (e) {
+          console.error(`Job ${job.label} failed:`, e);
+        }
+      }
+    }
+
+    if (!rule.continue) break;
+  }
+}
+```
+
+#### Testing Runner
+
+The Runner uses `Capabilities` for all IO - test with mock Capabilities implementation. No GAS environment needed.
+
+### 4.3 Registry Pattern & Type Auto-Generation
+
+All action types are auto-generated from the registry to maintain type safety and enforce P4 (Clean Actions policy).
+
+```ts
+// src/actions/registry.ts
+import { makeFreeSchema } from './make-free';
+import { makeBusySchema } from './make-busy';
+import { removeAlertsSchema } from './remove-alerts';
+import { notifySchema } from './notify';
+import { syncSchema } from './sync';
+
+export const ACTION_REGISTRY = {
+  makeFree: makeFreeSchema,
+  makeBusy: makeBusySchema,
+  removeAlerts: removeAlertsSchema,
+  notify: notifySchema,
+  sync: syncSchema,
+} as const satisfies Record<string, z.ZodType<Action>>;
+
+// Auto-generate ActionType from registry keys
+export type ActionType = keyof typeof ACTION_REGISTRY;
+
+// Auto-generate ACTION_TYPE constants for P5 compliance (no magic strings)
+export const ACTION_TYPE = Object.fromEntries(
+  (Object.keys(ACTION_REGISTRY) as ActionType[]).map((key) => [key, key])
+) as { [K in ActionType]: K };
+
+// Union schema for parsing any action
+export const ActionSchema = z.union(Object.values(ACTION_REGISTRY));
+```
+
+**Benefits:**
+
+- Adding a new action requires changes to only two files: the action definition (`src/actions/new-action.ts`) and registry import/entry (`src/actions/registry.ts`)
+- `ActionType`, `ACTION_TYPE`, and `ActionSchema` are automatically derived from the registry
+- Type safety ensures all actions return `Action` functions
+- No scattered updates across multiple files (P4 compliance)
+
+---
+
+## 5) Logging & Audit
+
+We maintain two synchronized logs for every mutation:
+
+1. **Extended Properties**: `extendedProperties.private['calendarWarden.log']` stores canonical entries for machine parsing and idempotency checks.
+2. **Description Log Block**: a fenced block within the event description for human visibility.
+
+### 5.1 Log Block Format
+
+```
+[[ Calendar Warden actions:
+  - <all log lines…>
+
+  <link to GAS script: {{selfLink}}>
+]]
+```
+
+### 5.2 Logging Utilities
+
+```ts
+const LOG_BLOCK_PATTERN = /\[\[ Calendar Warden actions:(.*?)\]\]/s;
+
+/**
+ * Add log entry to event (MUST be called before IO operations)
+ *
+ * @param event - Event to log to
+ * @param logEntry - Human-readable log message
+ * @returns Updated event with logs added
+ */
+export function addEventLog(event: EventWithCalendarId, logEntry: string): EventWithCalendarId {
+  const timestamp = new Date().toISOString();
+  const logLine = `${timestamp}: ${logEntry}`;
+
+  // 1. Add to extended properties (canonical)
+  const updatedEvent = { ...event };
+  if (!updatedEvent.extendedProperties?.private) {
+    updatedEvent.extendedProperties = { private: {} };
+  }
+
+  const existingLog = updatedEvent.extendedProperties.private['calendarWarden.log'];
+  const logArray = existingLog ? JSON.parse(existingLog) : [];
+  logArray.push(logLine);
+  updatedEvent.extendedProperties.private['calendarWarden.log'] = JSON.stringify(logArray);
+
+  // 2. Update description log block (human-readable)
+  updatedEvent.description = updateDescriptionLogBlock(
+    updatedEvent.description || '',
+    `- ${logLine}`
+  );
+
+  return updatedEvent;
 }
 
+/**
+ * Update or create log block in description
+ */
+function updateDescriptionLogBlock(description: string, logLine: string): string {
+  const selfLink = `<link to GAS script: ${getProperty('selfLink')}>`;
+
+  if (LOG_BLOCK_PATTERN.test(description)) {
+    return description.replace(LOG_BLOCK_PATTERN, (_, existing) => {
+      return `[[ Calendar Warden actions:${existing}\n  ${logLine}\n\n  ${selfLink}\n]]`;
+    });
+  } else {
+    return `${description}\n\n[[ Calendar Warden actions:\n  ${logLine}\n\n  ${selfLink}\n]]`;
+  }
+}
+```
+
+### 5.3 Critical Policy (P1)
+
+**IMPORTANT**: `addEventLog()` must be called BEFORE any IO operation (`caps.calendar.patch()` or `caps.calendar.insert()`). Logs cannot be added to events after they've been persisted.
+
+```ts
+// ✅ CORRECT
+const eventWithLog = addEventLog(event, 'synced from calendar X');
+await caps.calendar.patch(eventWithLog);
+
+// ❌ WRONG - logs added after IO
+const patched = await caps.calendar.patch(event);
+addEventLog(patched, 'synced from calendar X'); // Too late!
+```
+
+---
+
+## 6) Notifications & Notifiables
+
+`Notifiable`s are message _items_. Multiple `Notifiable`s are collected by the **nags** system and composed into emails, grouped by kind.
+
+```ts
+// Notifiable kind constants (P5 compliance)
+export const NOTIFIABLE_KIND = {
+  jsonParseError: 'jsonParseError',
+  ruleValidationError: 'ruleValidationError',
+  eventNotification: 'eventNotification',
+} as const;
+
+export type NotifiableKind = (typeof NOTIFIABLE_KIND)[keyof typeof NOTIFIABLE_KIND];
+
+interface Notifiable {
+  kind: NotifiableKind;
+  id: string; // stable id for nag deduplication
+  message: string; // short subject/summary line
+  details?: string; // optional richer content (HTML fragment) for this message
+  timestamp: Date;
+}
+```
+
+**Example message details for validation errors:**
+
+```ts
+function createValidationErrorDetails(errors: ValidationError[]): string {
+  return `
+<ul>
+${errors.map((error) => `<li><strong>${error.path}</strong>: ${error.message}</li>`).join('\n')}
+</ul>
+`;
+}
+```
+
+The nags system is responsible for:
+
+- Collecting Notifiables that need to be sent
+- Grouping them by kind
+- Composing complete emails with multiple messages
+- Adding CalendarWarden signature to each email (P3 compliance)
+
+---
+
+## 7) Recurring Events
+
+**Glossary (Google terminology)**
+
+- **Recurring event (series/master):** An event with a `recurrence` array (e.g., `RRULE:...`).
+- **Instance:** A materialized occurrence from a series. Appears when calling `events.list` with `singleEvents=true` or `events.instances`. Carries `recurringEventId` and `originalStartTime`.
+- **Exception instance:** An instance whose fields diverge from its master (edited, moved, or cancelled). A cancelled instance has `status: 'cancelled'`.
+- **Note:** The `recurrence` array holds rules (RRULE/RDATE/EXDATE), **not** instances. For series with no end date, the rule has no `UNTIL`/`COUNT`; the API returns **only instances within your requested time window**, not an infinite list.
+
+### 7.1 Fetch Strategy
+
+- When processing events we will have collected some number of upcoming events (say 50) that may include multiple **instances** of the same **master** recurring event (`recurringEventId`) and may or may not include the **master**. For this reason we suggest caching fetched master instances to avoid duplicated fetching.
+- Always fetch the **master** when we encounter an instance (with caching).
+- Always sync the **master** from the source to the destination. When we first sync the master from source to destination, it will create its own instances in the destination calendar. We must then find those created instances and match instances from source to destination (updating extended properties source id in each).
+- Check each instance
+
+Note: This may or may not work and requires further research. For infinite recurring events we can't find and update all instances. How do exceptions work? Do extended properties added to the master propagate to instances? It might work to add the (source) `recurringEventId` to the master, and have only exceptions matched by their individual ids…
+
+---
+
+## 8) Web Handler & Email Entry Points
+
+Two entry points, both funneled into Action execution via the Runner.
+
+### 8.1 `doGet` (HTTP)
+
+- Read `calendarId`, `eventId`, `actionKind` from GET params.
+- Instantiate the Action and execute via the Runner for consistent logging/notifications.
+
+### 8.2 `checkEmailAccount` (Email)
+
+**Label → ActionKind mapping**
+
+```ts
+const EmailActionMap: Record<string, ActionKind> = {
+  'calendarwarden/make-free': ACTION_TYPE.makeFree,
+  'calendarwarden/make-busy': ACTION_TYPE.makeBusy,
+};
+```
+
+**Flow**
+
+1. For each configured label, fetch threads; for each message, parse `data-calendar-id` and `data-event-id` from the HTML body. (Existing code)
+2. Build an `ActionSpec` from the label via `EmailActionMap`.
+3. Execute via the Runner (so §5 logging and §6 notifications apply uniformly).
+4. On success, swap the processing label to a corresponding **done** label (e.g., `…/made-free`, `…/made-busy`). (Existing code)
+
+**Errors & Safety**
+
+- On parse failure or missing events, trigger `Notifiable` (include label and message subject).
+- If the action is already applied, log a no‑op and still move the thread to the **done** label.
+- Restrict to a whitelist of ActionKinds.
+
+### 8.3 Gmail Action Requests (Future Enhancement)
+
+Using [Gmail Action Requests](https://developers.google.com/workspace/gmail/markup/actions/handling-action-requests) enables interactive buttons directly within Gmail that trigger server-side operations without opening a new page.
+
+**Benefits**:
+
+- **Better UX**: Actions execute in Gmail without opening a new page
+- **More secure**: Google validates requests with Limited-Use Access Tokens and Bearer Tokens
+- **Faster workflow**: One-click actions with inline feedback
+
+**Implementation**:
+
+1. **Email Markup**: Add JSON-LD schema to notification emails
+
+   ```html
+   <script type="application/ld+json">
+     {
+       "@context": "http://schema.org",
+       "@type": "EmailMessage",
+       "potentialAction": [
+         {
+           "@type": "HttpActionHandler",
+           "name": "Make Free",
+           "handler": {
+             "@type": "HttpActionHandler",
+             "url": "https://script.google.com/...?calendarId={{calendarId}}&eventId={{eventId}}&action=makeFree"
+           }
+         },
+         {
+           "@type": "HttpActionHandler",
+           "name": "Make Busy",
+           "handler": {
+             "@type": "HttpActionHandler",
+             "url": "https://script.google.com/...?calendarId={{calendarId}}&eventId={{eventId}}&action=makeBusy"
+           }
+         }
+       ]
+     }
+   </script>
+   ```
+
+2. **Security Verification** (in `doPost` handler):
+   - Verify User-Agent: `"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/1.0 (KHTML, like Gecko; Gmail Actions)"`
+   - Validate Limited-Use Access Token from request headers
+   - Verify Bearer Token to confirm request originates from Google
+   - Implement replay attack prevention
+
+3. **Request Handler**: Implement `doPost` to handle action requests
+
+   ```ts
+   export function doPost(request: Request): GoogleAppsScript.Content.TextOutput {
+     // 1. Verify the request is from Google
+     if (!verifyGmailActionRequest(request)) {
+       return ContentService.createTextOutput('Unauthorized').setMimeType(
+         ContentService.MimeType.TEXT
+       );
+     }
+
+     // 2. Parse action parameters from URL query string and request body
+     const params = parseActionParams(request);
+
+     // 3. Execute action via Runner
+     const result = executeAction(params);
+
+     // 4. Return appropriate HTTP status code:
+     //    - 200: Success
+     //    - 400/401/404: Permanent failure (user notified)
+     //    - 408: Temporary failure (Google will retry)
+     return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(
+       ContentService.MimeType.JSON
+     );
+   }
+   ```
+
+4. **Response Codes**:
+   - `200 OK`: Action completed successfully
+   - `400/401/404`: Permanent failure (Google tells user action failed)
+   - `408`: Temporary failure (Google retries the request)
+
+**Notes**:
+
+- Gmail Actions may require registration/approval with Google for external use
+- Google Apps Script web apps may have limitations on custom authentication headers
+- Can be implemented after core refactoring is complete
+
+---
+
+## 9) Sync Action
+
+The **sync** action demonstrates loop prevention, create/update/noop paths, correct logging flow (P1), multiple target calendars, and P5 compliance.
+
+### 9.1 Guest & Invitation Safety
+
+- **Do not copy `attendees`** to target events (prevents unwanted invitations)
+- Use Calendar API with `sendUpdates='none'` on all inserts/patches
+- Optionally add attendee info to target event description for reference
+
+### 9.2 Schema & Action Generation
+
+```ts
+// actions/sync.ts
+import { z } from 'zod';
+import { ACTION_TYPE } from './registry';
+
+// Extended property keys for sync tracking
+export const SYNC_SOURCE_EVENT_ID = 'calendarWarden.sourceEventId';
+export const SYNC_SOURCE_CALENDAR_ID = 'calendarWarden.sourceCalendarId';
+
+// Log level constants (P5 compliance)
+export const LOG_LEVEL = {
+  info: 'info',
+  warn: 'warn',
+  error: 'error',
+} as const;
+
+type LogLevel = (typeof LOG_LEVEL)[keyof typeof LOG_LEVEL];
+
+/**
+ * Zod schema that parses raw config and produces an Action.
+ * Supports multiple target calendars (generates one Job per target).
+ */
+export const syncSchema = z
+  .object({
+    type: z.literal(ACTION_TYPE.sync),
+    targetCalendarIds: z.array(z.string().min(1, 'Target calendar ID is required')),
+    excludeFields: z.array(z.string()).optional(),
+    summaryTransform: z.string().optional(), // Simple string replacement
+    descriptionTransform: z.string().optional(), // Simple string replacement
+    eventLogTemplate: z.string().optional(),
+  })
+  .transform((cfg): Action => {
+    return (sourceEvent: EventWithCalendarId): ActionResult => {
+      return {
+        updatedEvent: sourceEvent, // sync doesn't mutate source
+        jobs: cfg.targetCalendarIds.map((targetCalId) => ({
+          label: ACTION_TYPE.sync,
+          maxRetries: 2,
+          run: (caps) => runSyncJob(caps, sourceEvent, targetCalId, cfg),
+        })),
+      };
+    };
+  });
+```
+
+### 9.3 Job Execution with Correct Logging Flow
+
+```ts
+/**
+ * Execute a sync for one source event to one target calendar.
+ *
+ * Steps:
+ * 1) Loop prevention: skip if source was created by sync
+ * 2) Find existing synced event in target (by extended property)
+ * 3) Build target event with transformations
+ * 4) Add logs BEFORE IO
+ * 5) Create or update via IO
+ */
+async function runSyncJob(
+  caps: Capabilities,
+  source: EventWithCalendarId,
+  targetCalId: string,
+  cfg: SyncConfig
+): Promise<void> {
+  // 1. Loop prevention
+  if (source.extendedProperties?.private?.[SYNC_SOURCE_EVENT_ID]) {
+    await caps.log({
+      level: LOG_LEVEL.info,
+      code: 'sync_skip_loop',
+      human: `Skip sync for ${source.id}; already a sync child.`,
+    });
+    return;
+  }
+
+  try {
+    // 2. Find existing
+    const existing = await findExistingSyncedEvent(caps, source, targetCalId);
+
+    // 3. Build target event (no logs yet)
+    const targetEvent = buildSyncedEventFromSource(source, targetCalId, cfg);
+
+    if (existing) {
+      // UPDATE PATH
+      targetEvent.id = existing.id;
+      targetEvent.calendarId = existing.calendarId;
+
+      if (!hasEventChanges(existing, targetEvent)) {
+        // NOOP - no changes needed
+        await caps.log({
+          level: LOG_LEVEL.info,
+          code: 'sync_noop',
+          human: `No changes for ${existing.id} in ${targetCalId}`,
+        });
+        return;
+      }
+
+      // Add log BEFORE IO
+      const logMsg = renderSyncLog(caps, source, targetCalId, cfg, 'updated');
+      const eventWithLog = addEventLog(targetEvent, logMsg);
+
+      // Now do IO
+      await caps.calendar.patch(eventWithLog);
+      await caps.log({
+        level: LOG_LEVEL.info,
+        code: 'sync_updated',
+        human: `Updated ${existing.id} in ${targetCalId}`,
+      });
+    } else {
+      // CREATE PATH
+      targetEvent.calendarId = targetCalId;
+
+      // Add log BEFORE IO
+      const logMsg = renderSyncLog(caps, source, targetCalId, cfg, 'created');
+      const eventWithLog = addEventLog(targetEvent, logMsg);
+
+      // Now do IO
+      await caps.calendar.insert(eventWithLog, targetCalId);
+      await caps.log({
+        level: LOG_LEVEL.info,
+        code: 'sync_created',
+        human: `Created event in ${targetCalId}`,
+      });
+    }
+  } catch (err) {
+    await caps.log({
+      level: LOG_LEVEL.error,
+      code: 'sync_failed',
+      human: `Failed to sync ${source.id} → ${targetCalId}`,
+      meta: { err: String(err) },
+    });
+  }
+}
+```
+
+### 9.4 Helper Functions
+
+```ts
+/**
+ * Find existing sync'd event in target calendar
+ */
+async function findExistingSyncedEvent(
+  caps: Capabilities,
+  source: EventWithCalendarId,
+  targetCalId: string
+): Promise<EventWithCalendarId | null> {
+  try {
+    const events = await caps.calendar.upcoming(targetCalId);
+    return (
+      events.find((e) => e.extendedProperties?.private?.[SYNC_SOURCE_EVENT_ID] === source.id) ??
+      null
+    );
+  } catch (err) {
+    await caps.log({
+      level: LOG_LEVEL.warn,
+      code: 'sync_lookup_failed',
+      human: `Lookup failed in ${targetCalId}`,
+      meta: { err: String(err) },
+    });
+    return null;
+  }
+}
+
+/**
+ * Build target event from source with transformations and tracking properties.
+ * Does NOT add logs - caller's responsibility (they know create vs update).
+ */
+function buildSyncedEventFromSource(
+  source: EventWithCalendarId,
+  targetCalId: string,
+  cfg: SyncConfig
+): EventWithCalendarId {
+  // Start with copy, remove source-specific fields
+  const synced: any = {
+    ...source,
+    id: undefined,
+    calendarId: undefined,
+    htmlLink: undefined,
+    iCalUID: undefined,
+    attendees: undefined, // Guest safety: don't copy attendees
+  };
+
+  // Apply field exclusions
+  if (cfg.excludeFields) {
+    for (const field of cfg.excludeFields) {
+      synced[field] = undefined;
+    }
+  }
+
+  // Apply simple string transformations
+  if (cfg.summaryTransform && source.summary) {
+    const context = buildSyncContext(source, targetCalId, cfg);
+    synced.summary = processTemplate(cfg.summaryTransform, context);
+  }
+
+  if (cfg.descriptionTransform) {
+    const context = buildSyncContext(source, targetCalId, cfg);
+    synced.description = processTemplate(cfg.descriptionTransform, context);
+  }
+
+  // Add sync tracking extended properties
+  if (!synced.extendedProperties) {
+    synced.extendedProperties = { private: {} };
+  }
+  if (!synced.extendedProperties.private) {
+    synced.extendedProperties.private = {};
+  }
+  synced.extendedProperties.private[SYNC_SOURCE_EVENT_ID] = source.id;
+  synced.extendedProperties.private[SYNC_SOURCE_CALENDAR_ID] = source.calendarId;
+
+  return synced as EventWithCalendarId;
+}
+
+/**
+ * Render human-readable log message for sync operation
+ */
+function renderSyncLog(
+  caps: Capabilities,
+  source: EventWithCalendarId,
+  targetCalId: string,
+  cfg: SyncConfig,
+  operation: 'created' | 'updated'
+): string {
+  if (cfg.eventLogTemplate) {
+    const context = buildSyncContext(source, targetCalId, cfg);
+    return processTemplate(cfg.eventLogTemplate, context);
+  }
+  const sourceName = caps.calendar.nameOf(source.calendarId);
+  return `${operation} from ${sourceName}`;
+}
+
+/**
+ * Build template context for simple string substitution
+ */
+function buildSyncContext(
+  event: EventWithCalendarId,
+  targetCalId: string,
+  cfg: SyncConfig
+): Record<string, string> {
+  return {
+    'event.summary': event.summary || '',
+    'event.description': event.description || '',
+    'event.location': event.location || '',
+    'event.status': event.status || '',
+    'event.transparency': event.transparency || '',
+    'calendar.source.id': event.calendarId,
+    'calendar.target.id': targetCalId,
+  };
+}
+
+/**
+ * Deep comparison for event changes (using fast-deep-equal)
+ */
+function hasEventChanges(oldE: EventWithCalendarId, newE: EventWithCalendarId): boolean {
+  const fields = [
+    'summary',
+    'description',
+    'location',
+    'start',
+    'end',
+    'transparency',
+    'status',
+    'reminders',
+  ];
+
+  for (const field of fields) {
+    if (!isEqual((oldE as any)[field], (newE as any)[field])) {
+      return true;
+    }
+  }
+  return false;
+}
+```
+
+### 9.5 Testing Sync Jobs
+
+Jobs contain IO logic but are testable with mock Capabilities. Test all paths (create, update, noop, loop prevention, error handling) without GAS environment. Keep integration tests minimal - only test GAS wiring.
+
+---
+
+## 10) Types & Helpers
+
+### 10.1 Core Types
+
+```ts
+// Action pattern
+export type Action = (event: EventWithCalendarId) => ActionResult;
+
+export type ActionResult = {
+  updatedEvent: EventWithCalendarId;
+  jobs: Job[];
+};
+
+export type Job = {
+  label: string;
+  maxRetries?: number;
+  run: (caps: Capabilities) => Promise<void>;
+};
+
+// Capabilities interface (minimal facade for Actions)
+export interface Capabilities {
+  calendar: {
+    upcoming(calendarId: string): Promise<EventWithCalendarId[]>;
+    patch(event: EventWithCalendarId): Promise<EventWithCalendarId>;
+    insert(event: EventWithCalendarId, calendarId: string): Promise<EventWithCalendarId>;
+    nameOf(calendarId: string): string;
+  };
+  log(entry: LogEntry): Promise<void>;
+}
+
+export type LogEntry = {
+  level: LogLevel;
+  code: string;
+  human: string;
+  meta?: Record<string, unknown>;
+};
+
+export type LogLevel = (typeof LOG_LEVEL)[keyof typeof LOG_LEVEL];
+```
+
+### 10.2 Example GAS Implementation
+
+```ts
+// Example Capabilities implementation for Google Apps Script
+const gasCapabilities: Capabilities = {
+  calendar: {
+    upcoming: async (calId) => {
+      const events = Calendar.Events.list(calId, {
+        timeMin: new Date().toISOString(),
+        maxResults: 50,
+        singleEvents: true,
+      });
+      return events.items?.map((e) => ({ ...e, calendarId: calId })) || [];
+    },
+
+    patch: async (event) => {
+      const patched = Calendar.Events.patch(
+        event,
+        event.calendarId,
+        event.id,
+        { sendUpdates: 'none' } // Guest safety
+      );
+      return { ...patched, calendarId: event.calendarId };
+    },
+
+    insert: async (event, calId) => {
+      const created = Calendar.Events.insert(
+        event,
+        calId,
+        { sendUpdates: 'none' } // Guest safety
+      );
+      return { ...created, calendarId: calId };
+    },
+
+    nameOf: (calId) => {
+      try {
+        return Calendar.Calendars.get(calId).summary || calId;
+      } catch {
+        return calId;
+      }
+    },
+  },
+
+  log: async (entry) => {
+    console.log(`[${entry.level}] ${entry.code}: ${entry.human}`);
+    if (entry.meta) {
+      console.log('  meta:', entry.meta);
+    }
+  },
+};
+```
+
+---
+
+## 11) Policies
+
+**P1. Dual logging required**
+Every event mutation (including sync creates) must update both that event's (a) `calendarWarden.log` extended property; and (b) description log block. _(Suggested: regenerate description log block on each change to the extended property.)_
+
+**P2. Errors must surface as notifications**
+Any runtime failure must trigger a `Notifiable` that is sent to the user via our nags system. (Obviously not possible for errors that break the notification system.)
+
+**P3. Notifications must identify the sender**
+Every notification must include a signature block identifying CalendarWarden and linking to the GAS project page.
+
+**P4. Clean Actions**
+Implementing new Actions should require changes to only the new Action definition in src/actions/, and registering that action in src/actions/registry.ts. All other code locations should _build_ what they need from `ACTION_REGISTRY`, instead of requiring future developers to find other locations they need to register their new action.
+
+**P5. No magic strings**
+
+Use constants/enums for all string literals that appear in type definitions or comparisons.
+
+Bad:
+
+```ts
+// Magic string in comparison
+if (action.kind === 'removeAlerts') { ... }
+
+// Magic strings in code
+await caps.log({
+  level: 'info',
+  code: 'sync_created',
+  ...
+});
+```
+
+Good:
+
+```ts
+// Define constants
+export const ACTION_TYPE = {
+  makeFree: 'makeFree',
+  makeBusy: 'makeBusy',
+  removeAlerts: 'removeAlerts',
+  notify: 'notify',
+  sync: 'sync',
+} as const;
+
+export const LOG_LEVEL = {
+  info: 'info',
+  warn: 'warn',
+  error: 'error',
+} as const;
+
+// Use constants
+if (action.kind === ACTION_TYPE.removeAlerts) { ... }
+
+await caps.log({
+  level: LOG_LEVEL.info,
+  code: 'sync_created',
+  ...
+});
+```
+
+**P6. Test-Driven Development Required**
+
+All implementation must follow TDD practices:
+
+- Write tests FIRST for all pure functions (matchers, actions, templates, etc.)
+- Test job logic with mock Capabilities before implementation
+- Achieve 100% coverage for pure functions
+- Keep integration tests minimal (GAS IO testing is painful)
+
+**Rationale**: Testing IO in Google Apps Script is slow, brittle, and quota-limited. The architecture enables fast, reliable testing by separating pure logic from IO. TDD ensures correctness and prevents regressions during migration from the current synchronous architecture.
+
+---
+
+## 12) Testing Strategy & TDD Approach
+
+### Why TDD for Migration
+
+**Testing IO in Google Apps Script is Not Fun.** GAS tests are slow, require authentication, hit quotas, and are brittle. The architecture solves this by separating pure logic from IO, enabling comprehensive testing without GAS infrastructure.
+
+### Testing Layers
+
+**1. Pure Functions (Fast, No Mocks)**
+
+- Matcher evaluation: `evaluateMatcher(matcher, event) => boolean`
+- Action transforms: `action(event) => ActionResult`
+- Template processing: `processTemplate(template, context) => string`
+- Log building: `addEventLog(event, message) => event`
+- Schema validation and parsing
+
+**100% test coverage required for pure functions before implementation.**
+
+**2. Job Logic (Mock Capabilities)**
+
+- Sync jobs (create/update/noop/loop prevention)
+- Notification jobs
+- Any IO-heavy logic
+
+Test with mock `Capabilities` interface - no real Calendar API calls. Verify all paths including error handling.
+
+**3. Integration Tests (Minimal)**
+
+- GAS entry points (`checkAndFixCalendar`, `doGet`)
+- Capabilities implementation wiring
+- Only test that components connect correctly - business logic tested in layers 1 & 2
+
+**Keep integration tests minimal** - they're slow and painful to maintain.
+
+### TDD Workflow
+
+1. **Write tests first** for pure functions and transformations
+2. **Watch them fail** (red)
+3. **Implement** to make tests pass (green)
+4. **Refactor** with confidence (tests protect you)
+5. **Repeat** for each component
+
+### Test Coverage Requirements
+
+- **Pure functions**: 100% coverage, tested before implementation
+- **Jobs with mock Capabilities**: All paths (success, failure, idempotent)
+- **Integration**: Minimal - just wiring verification
+
+### Benefits of Testing Approach
+
+- **Fast**: Pure function tests run in milliseconds
+- **Reliable**: No quota limits, network issues, or authentication failures
+- **Local**: Develop and test without deploying to GAS
+- **Debuggable**: Standard Node.js debugging tools work
+- **CI-friendly**: Run full test suite on every commit
+
+**Implementation detail**: Keep acceptance tests and broader test suites in `/docs/testing.md`.
+
+---
+
+## 13) Developer Notes & GAS Constraints
+
+Implementation detail. Move GAS‑specific tips (CacheService, retries, quotas) to `/docs/gas-notes.md`.
+
+---
+
+## 14) Future Work
+
+### 14.1 Advanced Template System
+
+The current implementation uses simple string replacement for templates (e.g., `summaryTransform`, `descriptionTransform`). Future enhancements could include:
+
+#### Template Context Generation
+
+The Runner could build a rich `TemplateContext` per evaluation/execution, merging core keys with Action/Capability contributed generators.
+
+```ts
+export type TemplateContext = {
+  rule: { name: string };
+  calendar: { id: string; name?: string };
+  event: {
+    id: string;
+    htmlLink?: string;
+    summary?: string;
+    description?: string;
+    start?: string;
+    end?: string;
+    transparency?: TransparencyValue;
+    attendees?: string[];
+    isAllDay?: boolean;
+    durationMinutes?: number; // Derived field
+  };
+  now: string; // ISO timestamp
+};
+```
+
+**Extensibility**: Each Action may expose `templateGenerators(ctx0) => Partial<TemplateContext>` to add derived keys (for example, `event.durationMinutes`, `sync.sourceId`). Generators run before compiling templates used by that action or its notifiables.
+
+#### Template Validation
+
+Comprehensive template validation catches configuration errors early and provides helpful feedback. This should be implemented after the core system is working and tested.
+
+```ts
+/**
+ * Validate a template string against available context keys
+ */
 function validateTemplateString(template: string, availableKeys: string[]): string[] {
   const regex = /\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g;
   const errors: string[] = [];
@@ -633,631 +1165,304 @@ function validateTemplateString(template: string, availableKeys: string[]): stri
 }
 
 /**
- * Gets available template keys for a specific rule context.
+ * Validate all templates in a rule (actions and notifiables)
  */
-// Template key definitions with their implementations
-const TEMPLATE_KEY_IMPLEMENTATIONS = {
-  // Event properties
-  'event.summary': (context: TemplateContext) => context.event.summary || '',
-  'event.description': (context: TemplateContext) => context.event.description || '',
-  'event.location': (context: TemplateContext) => context.event.location || '',
-  'event.status': (context: TemplateContext) => context.event.status || '',
-  'event.transparency': (context: TemplateContext) => context.event.transparency || '',
-  'event.startTime': (context: TemplateContext) => formatEventTime(context.event.start),
-  'event.endTime': (context: TemplateContext) => formatEventTime(context.event.end),
-  'event.duration': (context: TemplateContext) => calculateDuration(context.event),
+function validateRuleTemplates(rule: Rule): ValidationError[] {
+  const errors: ValidationError[] = [];
+  const availableKeys = getAvailableTemplateKeys(rule);
 
-  // Rule and calendar context
-  'rule.name': (context: TemplateContext) => context.rule.name,
-  'calendar.name': (context: TemplateContext) => getCalendarName(context.event.calendarId),
-
-  // Action-specific keys (generated dynamically)
-  // These will be added by actions that provide templateGenerators
-} as const;
-
-interface TemplateContext {
-  rule: Rule;
-  event: EventWithCalendarId;
-}
-
-function getAvailableTemplateKeys(rule: Rule): string[] {
-  const baseKeys = Object.keys(TEMPLATE_KEY_IMPLEMENTATIONS);
-
-  // Add template keys from actions that provide generators
-  const actionTemplateKeys: string[] = [];
-  for (const action of rule.actions) {
-    if (action.templateGenerators) {
-      // Use a minimal event object just to get the template keys structure
-      const dummyEvent = { id: '', calendarId: '', summary: '' } as EventWithCalendarId;
-      const generators = action.templateGenerators(dummyEvent);
-      actionTemplateKeys.push(...Object.keys(generators));
+  rule.actions.forEach((action, actionIndex) => {
+    if (action.type === 'notify' && action.template) {
+      const templateErrors = validateTemplateString(action.template, availableKeys);
+      errors.push(
+        ...templateErrors.map((error) => ({
+          path: `actions[${actionIndex}].template`,
+          message: error,
+          code: 'invalid_template',
+        }))
+      );
     }
-  }
 
-  return [...baseKeys, ...actionTemplateKeys];
-}
-```
-
-## 6. Integration and Migration
-
-### 6.1 Eliminate Existing Code
-
-**Remove these functions entirely from `src/rules/actions.ts`:**
-
-- `makeEventBeFree()` - Logic moves to `makeFreeSpec.transform`
-- `makeEventBeBusy()` - Logic moves to `makeBusySpec.transform`
-- `removeAlerts()` - Logic moves to `removeAlertsSpec.transform`
-- `applyActions()` - Replaced by `applyAction()`
-
-**Remove `makeEventBe()` entirely:**
-
-The `makeEventBe()` function is no longer needed. The web controller `doGet()` should directly use the unified action processing:
-
-```typescript
-// In src/web/handlers.ts - doGet() implementation
-export function doGet(e: GoogleAppsScript.Events.DoGet): GoogleAppsScript.HTML.HtmlOutput {
-  const params = extractRequestParams(e.parameter);
-
-  if (params.action) {
-    // Create simple action for web requests (complex actions can't be triggered via URL)
-    const action = createSimpleAction(params.action);
-    const event = getCalendarEvent(params.calendarId, params.eventId);
-
-    // Use same action processing as rule engine
-    const result = applyAction(action, event);
-
-    // Generate success response with generic message
-    return generateSuccessResponse(result.event, params.action);
-  }
-
-  // Handle other web requests...
-}
-
-function generateSuccessResponse(
-  event: EventWithCalendarId,
-  actionType: string
-): GoogleAppsScript.HTML.HtmlOutput {
-  const actionMap = {
-    makeFree: 'made free',
-    makeBusy: 'made busy',
-    removeAlerts: 'alerts removed',
-  };
-
-  const message = `<p><a target="_parent" href="${event.htmlLink}">Event</a> ${actionMap[actionType] || 'updated'}.</p>`;
-
-  const template = standardTemplate() as ResponseTemplate;
-  template.status = 'success';
-  template.message = message;
-  template.detail = jsonOut(event);
-  return responseStandard(template);
-}
-```
-
-This ensures both rule processing and web requests use the same unified action system.
-
-**Update Report type:**
-
-```typescript
-// Simplified Report type - no longer needs message field
-interface Report {
-  event: EventWithCalendarId;
-}
-```
-
-The `applyAction()` function handles its own logging, and web handlers generate their own user-facing messages as needed.
-
-**Remove constants from `src/config/constants.ts`:**
-
-- `ACTION_MAKE_FREE` - Replaced by `'makeFree'` ActionType
-- `ACTION_MAKE_BUSY` - Replaced by `'makeBusy'` ActionType
-
-### 6.2 Update Shared Utilities
-
-**Update `src/utils/formatting.ts`:**
-
-- Change `eventActionLink` parameter type from `string` to `TemplatableActionType`
-- Change `eventActionURL` parameter type from `string` to `TemplatableActionType`
-- Remove hardcoded action string references
-
-```typescript
-function eventActionURL(actionType: TemplatableActionType, event: EventWithCalendarId): string {
-  return (
-    getProperty('selfLink') +
-    '?calendarId=' +
-    event.calendarId +
-    '&eventId=' +
-    event.id +
-    '&action=' +
-    actionType
-  );
-}
-
-function eventActionLink(actionType: TemplatableActionType, event: EventWithCalendarId): string {
-  return (
-    '<a href="' +
-    eventActionURL(actionType, event) +
-    '">' +
-    'make <em>' +
-    (actionType === 'makeFree' ? 'Free' : 'Busy') +
-    '</em>' +
-    '</a>'
-  );
-}
-```
-
-### 6.3 Unified Error Handling
-
-All issues that need user notification implement a common interface and feed into the existing nag system:
-
-```typescript
-interface Notifiable {
-  type: 'jsonParseError' | 'ruleValidationError' | 'eventNotification';
-  id: string; // Unique identifier for nag tracking - implementation not specified, but it must ensure that the same root cause will generate a stable identifier
-  message: string; // Human-readable description for email subject/summary
-  emailBody: string; // Full HTML email content with CalendarWarden signature
-  timestamp: Date; // When the issue was detected
-}
-
-// Example email body structure:
-function createValidationErrorEmailBody(errors: ValidationError[]): string {
-  const errorList = errors.map((error) => `• ${error.path}: ${error.message}`).join('\n');
-
-  return `
-<p>CalendarWarden encountered validation errors in your rules configuration:</p>
-
-<ul>
-${errors.map((error) => `<li><strong>${error.path}</strong>: ${error.message}</li>`).join('\n')}
-</ul>
-
-<p>Please check your Script Properties and fix these issues.</p>
-
-<hr>
-<p><em>This message was sent by CalendarWarden</em></p>
-<p><a href="${getProperty('selfLink')}">View CalendarWarden Script</a></p>
-`;
-}
-```
-
-## 7. Calendar Scoping and Rule Processing
-
-### 7.1 Calendar Matching with Regex
-
-- `calendarId` field is a regex pattern
-- Filter events calendarId by rule's `calendarId` regex before applying matcher
-
-### 7.2 Rule Processing Order
-
-- Process rules in array order
-- If `continue: true`, process additional rules after match
-- If `continue: false` or omitted, event drops out on first match
-
-## 8. Sync System Implementation
-
-### 8.1 Extended Properties for Sync Tracking
-
-**Loop Prevention**: Skip source events with `calendarWarden.sourceEventId` property (these have been sync'd from somewhere else, and should not be propagated on to other calendars)
-**Search for previously Sync'd Events first**: When we have a source event and a SyncAction, first search the destination calendar for an event(s) with extended property `calendarWarden.sourceEventId` matching the source event's `eventId`.
-**Update found previously Sync'd Events**: If a matching event is found in the destination calendar, ensure it matches the source (other than extended properties and description log block, which will not and should not match).
-**Create new Sync'd Events if not found**: If a matching event is not found, create one in the destination calendar, then update that event's extended properties and add a log block. If the source event includes a `calendarWarden.log` extended property, append a new sync log item and update the destination's description log block.
-
-### 8.2 Recurring Event Handling
-
-- If matched source event has `recurringEventId`, fetch and sync the master event, with its recurrence rules to create corresponding destination recurring series
-- Modified/cancelled instances not described or considered here — consider complexity and decide whether to handle these during implementation
-- Note that the system currently collects 50 future events, so may collect a recurring event _instance_ but not the _master_. The master should be fetched, updated and sync'd.
-- Note that multiple instances of the same master recurring event may be collected and processed, so keeping a list of processed `recurringEventId`s when we process a calendar will likely save pointlessly re-processing the same master.
-
-## 9. Replace Hardcoded Logic
-
-### 9.1 Convert Current Hardcoded Rule
-
-The hardcoded logic in `processor.ts` lines 40-46 becomes a configurable rule in Script Properties:
-
-```json
-{
-  "calendarId": "{{defaultCalendar}}",
-  "name": "Events must be marked free or busy",
-  "matcher": {
-    "and": [{ "transparency": "opaque" }, { "not": { "descriptionRegex": "\\[busy\\]" } }]
-  },
-  "actions": [
-    {
-      "type": "notify",
-      "template": "Event '{{event.summary}}' on {{calendar.name}} is not marked as free or busy. Please update it:\n\n{{action.makeFree.link}} | {{action.makeBusy.link}}",
-      "subject": "{{calendar.name}}: {{rule.name}}"
-    }
-  ]
-}
-```
-
-**User Action Required**: Add this rule to Script Properties ('rule' property) and remove hardcoded logic from code.
-
-## 10. Implementation Order
-
-### Phase 1: ActionSpec Infrastructure
-
-1. Create ActionSpec interface and registry structure
-2. Implement `makeFreeSpec`, `makeBusySpec`, `removeAlertsSpec`
-3. Build `applyAction()` with automatic logging
-4. Update `makeEventBe()` to use registry
-5. Remove old action functions and constants
-
-### Phase 2: Rule System Updates
-
-1. Update Rule structure and Zod schemas
-2. Implement recursive matcher evaluation
-3. Add calendar regex matching
-4. Integrate with existing rule processing
-
-### Phase 3: Template System
-
-1. Build template context and processing functions
-2. Add template key validation
-3. Update email generation system
-4. Create `valid_rules_template.md`
-
-### Phase 4: Advanced Actions
-
-1. Implement notify action with template support
-2. Implement sync action with Extended Properties tracking
-3. Add cross-calendar operations
-4. Test sync loop prevention
-
-### Phase 5: Migration and Cleanup
-
-1. Convert hardcoded rule to Script Properties
-2. Remove all hardcoded logic from processor.ts
-3. Test new system against known behaviors
-4. Update error handling to use Notifiable interface
-
-This plan provides a complete, data-driven architecture that eliminates switch statements, colocates action behavior with schemas, and provides automatic logging and type safety throughout the system.
-
-## Summary of Key Changes
-
-### Architecture Improvements
-
-1. **Eliminated Switch Statements**: All action logic moves to registry-based lookup with unified `applyAction()` function
-2. **Type Safety**: Action types derived from registry, with Zod validation for all rule configurations
-3. **Colocation**: Each action spec contains schema, transform logic, templates, and logging in one place
-4. **Automatic Logging**: Every action automatically logs to both Extended Properties (JSON) and description blocks
-
-### New Capabilities
-
-1. **Complex Actions**: Support for `NotifyAction` and `SyncAction` with custom configuration
-2. **Template System**: Full template processing with validation and context building
-3. **Recursive Matchers**: Boolean logic (`and`, `or`, `not`) for sophisticated event matching
-4. **Partial Validation**: Rules can fail validation individually without breaking the entire system
-5. **Loop Prevention**: Sync actions track source events to prevent infinite loops
-
-### Implementation Strategy
-
-The implementation follows a clear dependency order:
-
-1. **Phase 1**: ActionSpec registry (foundation)
-2. **Phase 2**: Rule system updates (matchers, validation)
-3. **Phase 3**: Template system (context, processing)
-4. **Phase 4**: Advanced actions (notify, sync)
-5. **Phase 5**: Migration and cleanup
-
-Each phase builds on the previous one and can be tested independently, ensuring a smooth transition from the current hardcoded system to the new data-driven architecture.
-
-## 11. Policies
-
-**Ensure** that the following policies are **strictly** followed:
-
-1. Every change to an event must be logged to that event's `calendarWarden.log` extended property.
-2. Every change to an event must create or replace the log block in that event's description.
-3. Every notification sent to the user (currently only emails) must contain a "sig block" that identifies the sender as CalendarWarden and includes a link back to this script's GAS project page.
-4. Every error (other than errors that break our notification system) must produce a Notifiable that is sent to the user through our nags system.
-5. Implementing new Actions should require changes to only the new Action definition in src/actions/, and registering that action in src/actions/registry.ts. All other code locations should _build_ what they need from `ACTION_REGISTRY`, instead of requiring the user to find other locations they need to register their new action.
-
-Note: You're welcome to argue with the user if any of these policies seems overly restrictive or silly, or if any are very difficult to follow. You absolutely should not silently ignore them.
-
-## 12. Later feature enhancements
-
-1. Recurring event cancelled or altered instances, if not addressed by this work
-2. **Gmail Action Requests for In-Email Actions** ✨
-
-### 12.2 Gmail Action Requests Implementation
-
-**Documentation**: [Handling Action Requests](https://developers.google.com/workspace/gmail/markup/actions/handling-action-requests)
-
-**Current State**: Action links in emails open new browser pages via `doGet()` handler, requiring disruptive page navigation.
-
-**Goal**: Replace HTML links with Gmail Action Request buttons that execute actions directly in Gmail UI without page navigation.
-
-#### 12.2.1 Architecture Changes
-
-**Email Markup Requirements:**
-- Add JSON-LD schema markup to notification emails
-- Support `ConfirmAction` types for makeFree/makeBusy actions
-- Include `HttpActionHandler` with action endpoint URLs
-
-**Example Email Structure:**
-```html
-<html>
-<head>
-  <script type="application/ld+json">
-  {
-    "@context": "http://schema.org",
-    "@type": "EmailMessage",
-    "potentialAction": [
-      {
-        "@type": "ConfirmAction",
-        "name": "Mark Free",
-        "handler": {
-          "@type": "HttpActionHandler",
-          "url": "https://script.google.com/...?action=makeFree&calendarId=...&eventId=..."
-        }
-      },
-      {
-        "@type": "ConfirmAction",
-        "name": "Mark Busy",
-        "handler": {
-          "@type": "HttpActionHandler",
-          "url": "https://script.google.com/...?action=makeBusy&calendarId=...&eventId=..."
-        }
+    if (action.type === 'sync') {
+      if (action.summaryTransform) {
+        const summaryErrors = validateTemplateString(action.summaryTransform, availableKeys);
+        errors.push(
+          ...summaryErrors.map((error) => ({
+            path: `actions[${actionIndex}].summaryTransform`,
+            message: error,
+            code: 'invalid_template',
+          }))
+        );
       }
-    ]
-  }
-  </script>
-</head>
-<body>
-  <!-- Existing email content, HTML links removed -->
-</body>
-</html>
-```
 
-#### 12.2.2 Security Implementation
-
-**Request Verification** (required for Gmail Action Requests):
-```typescript
-// In src/web/handlers.ts or new src/web/action-verification.ts
-
-function verifyGmailActionRequest(request: GoogleAppsScript.Events.DoGet): boolean {
-  // 1. Verify User Agent
-  const userAgent = request.parameter['User-Agent'] || request.headers?.['User-Agent'];
-  const expectedUA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/1.0 (KHTML, like Gecko; Gmail Actions)';
-  if (userAgent !== expectedUA) {
-    console.log('Invalid user agent for Gmail action');
-    return false;
-  }
-
-  // 2. Verify Bearer Token (extract from Authorization header)
-  const authHeader = request.headers?.['Authorization'];
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    console.log('Missing or invalid bearer token');
-    return false;
-  }
-
-  const bearerToken = authHeader.substring(7);
-  // Verify token with Google's OAuth validation endpoint
-  // https://developers.google.com/identity/protocols/oauth2/web-server#tokeninfo
-
-  return true;
-}
-```
-
-**Update doGet() Handler:**
-```typescript
-export function doGet(e: GoogleAppsScript.Events.DoGet): GoogleAppsScript.HTML.HtmlOutput {
-  const params = extractRequestParams(e.parameter);
-
-  // Gmail Action Request path
-  if (params.action && isGmailActionRequest(e)) {
-    if (!verifyGmailActionRequest(e)) {
-      return generateErrorResponse(401, 'Unauthorized');
-    }
-
-    const action = createSimpleAction(params.action);
-    const event = getCalendarEvent(params.calendarId, params.eventId);
-    const result = applyAction(action, event);
-
-    // Return 200 OK response (Gmail expects minimal response)
-    return generateGmailActionResponse(result.event, params.action);
-  }
-
-  // Handle other web requests...
-}
-```
-
-#### 12.2.3 Template System Updates
-
-**Update Action Template Generators:**
-```typescript
-// In src/actions/make-free.ts and make-busy.ts
-
-templateGenerators: (event: EventWithCalendarId) => ({
-  [`action.${ACTION_TYPE}.schema`]: eventActionSchema(ACTION_TYPE, event),
-  // Remove old link/url generators
-}),
-```
-
-**New Utility Function:**
-```typescript
-// In src/utils/formatting.ts
-
-export function eventActionSchema(action: ActionType, event: EventWithCalendarId): string {
-  return JSON.stringify({
-    "@type": "ConfirmAction",
-    "name": action === ACTION_TYPE.makeFree ? "Mark Free" : "Mark Busy",
-    "handler": {
-      "@type": "HttpActionHandler",
-      "url": eventActionURL(action, event)
+      if (action.descriptionTransform) {
+        const descErrors = validateTemplateString(action.descriptionTransform, availableKeys);
+        errors.push(
+          ...descErrors.map((error) => ({
+            path: `actions[${actionIndex}].descriptionTransform`,
+            message: error,
+            code: 'invalid_template',
+          }))
+        );
+      }
     }
   });
+
+  return errors;
 }
-```
 
-**Update Email Generation:**
-```typescript
-// In src/email/templates.ts or notification service
+/**
+ * Get available template keys for a rule context
+ */
+function getAvailableTemplateKeys(rule: Rule): string[] {
+  const baseKeys = [
+    'event.summary',
+    'event.description',
+    'event.location',
+    'event.status',
+    'event.transparency',
+    'event.startTime',
+    'event.endTime',
+    'event.duration',
+    'rule.name',
+    'calendar.name',
+  ];
 
-function wrapEmailWithActionSchema(htmlBody: string, actions: string[]): string {
-  return `
-<html>
-<head>
-  <script type="application/ld+json">
-  {
-    "@context": "http://schema.org",
-    "@type": "EmailMessage",
-    "potentialAction": [${actions.join(',\n      ')}]
+  // Add keys from actions that provide templateGenerators
+  const actionKeys: string[] = [];
+  for (const action of rule.actions) {
+    if (action.templateGenerators) {
+      const dummyEvent = { id: '', calendarId: '', summary: '' } as EventWithCalendarId;
+      const generators = action.templateGenerators(dummyEvent);
+      actionKeys.push(...Object.keys(generators));
+    }
   }
-  </script>
-</head>
-<body>
-  ${htmlBody}
-</body>
-</html>
-  `;
+
+  return [...baseKeys, ...actionKeys];
 }
 ```
 
-#### 12.2.4 Code Cleanup
+**Integration with rule validation:**
 
-**Remove Old HTML Link Functions:**
-- Remove `eventActionLink()` from formatting.ts (replaced by schema)
-- Update `eventSummary()` to remove action link generation
-- Clean up template variables that referenced `.link` properties
+- Run template validation after schema validation succeeds
+- Invalid templates prevent rule execution and trigger `RuleValidationError` notifiables
+- Provides clear feedback about available placeholders
 
-#### 12.2.5 Testing Requirements
+### 14.2 Advanced Recurring Event Sync
 
-1. **Manual Gmail Testing:**
-   - Send test notifications to Gmail account
-   - Verify action buttons appear in Gmail UI
-   - Test actions execute correctly
+Current sync implementation handles basic recurring events. Future enhancements:
 
-2. **Security Testing:**
-   - Verify bearer token validation
-   - Test rejection of requests without proper auth
-   - Ensure user agent checking works
+- Research whether extended properties on master events propagate to instances
+- Implement instance-level tracking for exceptions
+- Handle infinite recurring series with proper caching strategies
+- Sync recurring event exceptions separately when they differ from master
 
-3. **Response Validation:**
-   - Confirm 200 OK responses for successful actions
-   - Test error codes (400, 401, 404)
-   - Verify Gmail displays appropriate feedback
+### 14.3 Other Future Enhancements
 
-#### 12.2.6 Implementation Order
-
-1. Add JSON-LD schema generation utilities
-2. Update email templates to include action schemas
-3. Remove old HTML link generation code
-4. Implement request verification in doGet()
-5. Add Gmail-specific response handlers
-6. Test with real Gmail account
-7. Document schema.org markup requirements
-
-#### 12.2.7 Limitations & Considerations
-
-- **Gmail Only**: Action buttons only work in Gmail
-- **Schema.org Evolution**: Some schemas still in standardization, may change
-- **Security Overhead**: Bearer token verification adds complexity
-- **Testing Challenges**: Requires real Gmail account for full testing
-- **Documentation**: Limited official examples beyond ConfirmAction
-
-#### 12.2.8 Future Enhancements
-
-- Support for more complex action types (ViewAction, SaveAction)
-- Parameterized actions (e.g., "Postpone for X hours")
-- Action response feedback in Gmail UI
-- Analytics tracking for action usage
+- **Multi-action batching**: Optimize when multiple actions apply to the same event
+- **Webhook notifications**: Support webhook channels in addition to email
+- **Action result caching**: Avoid redundant processing for identical events
+- **Conditional sync**: Only sync events matching additional criteria (time ranges, attendee patterns, etc.)
+- **Bidirectional sync**: Support two-way synchronization with conflict resolution
 
 ---
 
-## 🔄 IMPLEMENTATION PROGRESS
+## 15) Implementation Status
 
-### ✅ COMPLETED PHASES
+### Current Architecture (As of Verification)
 
-**PHASE 1: ActionSpec Infrastructure** ✅ COMPLETE
+**What Exists Today:**
 
-- ✅ Built complete ActionSpec registry system with type-safe auto-generation
-- ✅ Implemented unified applyAction() function with automatic logging
-- ✅ Achieved Policy 5 compliance (single-location action registration)
-- ✅ Updated web handlers to use new action system
-- ✅ All basic actions (makeFree, makeBusy, removeAlerts) working
+✅ **ActionSpec Registry System**
 
-**PHASE 2: Rule System Updates** ✅ COMPLETE
+- Location: `src/actions/registry.ts`
+- Auto-generated types: `ActionType`, `ACTION_TYPE`, `ActionSchema`
+- All action schemas properly registered (makeFree, makeBusy, removeAlerts, notify, sync)
+- Complies with P4 (Clean Actions) and P5 (No magic strings)
 
-- ✅ Created recursive matcher system (PrimitiveMatcher, RecursiveMatcher types)
-- ✅ Built evaluateRecursiveMatcher() function supporting boolean logic (and, or, not)
-- ✅ Updated Rule structure with new recursive matchers and ActionSchema
-- ✅ ELIMINATED ALL LEGACY COMPATIBILITY CODE - System now works as if built from scratch
-- ✅ Comprehensive cleanup: removed 6+ legacy files, simplified all type definitions
-- ✅ Fixed TypeScript configuration to properly handle all files with ESLint
+✅ **Recursive Matcher System**
 
-**PHASE 3: Template System** ✅ COMPLETE
+- Location: `src/types/rules.ts`, `src/rules/recursive-matcher.ts`
+- Types: `PrimitiveMatcher`, `RecursiveMatcher` with and/or/not support
+- Function: `evaluateRecursiveMatcher()` correctly handles boolean logic
 
-- ✅ Implemented buildTemplateContext() and processTemplate() functions in `src/utils/templates.ts`
-- ✅ Added comprehensive template key validation system in `src/utils/template-validation.ts`
-- ✅ Created template generators for actions with dynamic context building
-- ✅ Integrated template validation with rule validation system
-- ✅ Added getAvailableTemplateKeys() function for validation feedback
-- ✅ All template placeholders properly validated against available context
+✅ **Basic Actions**
 
-**PHASE 4: Advanced Actions** ✅ COMPLETE
+- makeFree, makeBusy, removeAlerts all implemented
+- Use Zod schemas transforming config → Action
 
-- ✅ Implemented notify action with full template support in `src/actions/notify.ts`
-- ✅ Implemented sync action with Extended Properties tracking in `src/actions/sync.ts`
-- ✅ Added cross-calendar sync operations with loop prevention
-- ✅ Integrated notification service in `src/notifications/service.ts`
-- ✅ Added Notifiable interface and error handling system
-- ✅ Extended Properties tracking for sync source/destination management
-- ✅ Event change detection and sync update handling
+✅ **Advanced Actions**
 
-**PHASE 5: Migration and Cleanup** ❌ **INCOMPLETE**
+- Notify action: `src/actions/notify.ts` with template support
+- Sync action: `src/actions/sync.ts` with Extended Properties tracking and loop prevention
 
-- ✅ Converted hardcoded rule in processor.ts (lines 54-60) to configuration-driven system
-- ❌ **CRITICAL GAP**: Rule validation errors are NOT sent through Notifiable interface (TODO at processor.ts:57 remains)
-- ❌ Missing comprehensive validation error email body generation - errors only logged to console
-- ✅ Removed all hardcoded action logic from processor
-- ✅ System now fully data-driven and configuration-based
+✅ **Notification Service**
 
-**PHASE 6: Review**
+- Location: `src/notifications/service.ts`
+- Batching, nag interval tracking, email grouping by type
+- Integration with `addNotification()`
 
-- Review all code against this document and particularly our policies.
-- Ensure all tests pass, none are skipped, and review the tests against this doc — all important functionality should be verfied in the tests.
-- Ensure `npm run check` passes.
+**Current Architecture is SYNCHRONOUS:**
 
-### ⚠️ PROJECT STATUS: **CRITICAL GAP IDENTIFIED**
+- Uses `applyAction(event, action) => Report` pattern
+- Actions have `transform()` returning modified event
+- Optional `sideEffect()` runs immediately (synchronous)
+- No Job abstraction - IO happens inline
 
-**ISSUE**: Despite claims of completion, rule validation errors create a silent failure mode that violates Policy #4. Users will not receive notifications about configuration errors, leading to system failures going unnoticed.
+### Target Architecture
 
-### 📋 OUTSTANDING TODO MARKERS
+**What is Required:**
 
-Based on comprehensive TODO analysis, the following items require attention:
+🔄 **Async Action Pattern**
 
-**Critical Implementation Gap:**
+- Actions return `ActionResult` with `updatedEvent` + `jobs[]`
+- Jobs defer IO: `{ label, maxRetries?, run: (caps) => Promise<void> }`
+- Runner executes jobs asynchronously with error handling
 
-- `src/calendar/processor.ts:57` - Rule validation errors not sent through nag system (Policy #4 violation)
+🔄 **Capabilities Interface**
 
-**Architectural Improvements Needed:**
+- Facade for all IO: Calendar API, logging, notifications
+- Enables testing with mock implementations
+- No direct GAS API calls in business logic
 
-- `src/notifications/nag.ts:5-9` - Primitive rule UID generation (needs proper hashing)
-- `src/rules/parser.ts:4-10` - Manual error handling should use Zod transforms
-- `src/actions/utils.ts:42` - SimpleActionType should be auto-generated from registry
+🔄 **Runner Pattern**
 
-**Quick Fixes:**
+- `processEvent(event, rules, caps)` orchestrates flow
+- Applies actions (pure transforms)
+- Executes jobs (async IO)
+- Handles continue/stop logic
 
-- `src/actions/utils.ts:114` - Replace deepEqual with Lodash implementation
-- `src/utils/helpers.ts:1` - Add type assertion version of assert function
-- `src/types/http.ts:32` - Clean up Properties interface documentation
-- `src/types/calendar.ts:4` - Investigate GAS type inheritance optimization
-- `src/rules/storage.ts:12-14` - Consider direct Zod string parsing
+### Critical Bugs Found
 
-**Test Coverage Issues:**
+❌ **Rule Validation Notifiables Not Sent** (Policy P2 Violation)
 
-- 9 skipped processor tests need updating for new notification systems
-- Missing test coverage for rule validation error notifications
+- Location: `src/calendar/processor.ts:19`
+- Issue: `notifiables` extracted from `getRulesFromProperties()` but never sent
+- Fix required: Call `addNotification()` for each notifiable before processing events
+- Impact: Users don't receive configuration error notifications
 
-**Quality Metrics (Current State):**
+### Test Status
 
-- ✅ 51 tests passing, 9 legacy tests skipped (needs update)
-- ✅ Zero errors, zero warnings in linting, formatting, and type checking
-- ❌ Policy #4 violation: Rule validation errors not sent to user
-- ✅ Clean architecture with no backward compatibility overhead
-- ✅ Registry-driven system eliminates all switch statements
-- ✅ Complete template system with validation and error handling
-- ✅ Cross-calendar sync with loop prevention
-- ✅ Automatic event logging to Extended Properties and description blocks
+**Actual Test Results:**
 
-The Calendar Warden refactoring established a solid data-driven architecture but has a critical gap in error notification that must be addressed to prevent silent failures.
+- 58 passing tests
+- 8 failing tests (notification integration, schema message format mismatches)
+- Current tests use real GAS APIs (slow, brittle)
+
+**Test Requirements:**
+
+- Pure function tests (fast, no mocks)
+- Job tests with mock Capabilities
+- Minimal integration tests
+- TDD workflow for all new code
+
+### Migration Complexity
+
+**Medium Effort - Not a Rewrite:**
+
+- Core abstractions (ActionSpec registry, matchers, actions) exist and work well
+- Need to refactor from synchronous `applyAction()` to async Jobs/Runner pattern
+- Need to introduce Capabilities interface for IO abstraction
+- Need to write tests FIRST for new patterns (TDD)
+
+---
+
+## 16) Migration Path from Current Implementation
+
+### Overview
+
+The current implementation uses a **synchronous action model** where actions directly mutate events and perform IO. The target uses an **async job model** where actions return pure transforms plus deferred IO jobs. This migration can be done incrementally without a big-bang rewrite.
+
+### Phase 1: Fix Critical Bug (Immediate)
+
+**Goal:** Fix rule validation notifiables not being sent
+
+**Tasks:**
+
+1. In `src/calendar/processor.ts`, after line 19:
+
+   ```ts
+   const { rules, notifiables } = rulesResult.value;
+
+   // NEW: Send rule validation errors to user
+   notifiables.forEach((notifiable) => addNotification(notifiable));
+   ```
+
+2. Write test verifying notifiables are sent
+3. Run full test suite, fix any failures
+4. Deploy and verify users receive configuration error emails
+
+### Phase 2: Introduce Capabilities Interface
+
+**Goal:** Abstract IO operations for testability
+
+**Tasks:**
+
+1. Create `src/capabilities/types.ts` with `Capabilities` interface (see §10.1)
+2. Implement `src/capabilities/gas-impl.ts` with real GAS API calls
+3. Create `src/capabilities/mock-impl.ts` for testing
+4. Update existing code to receive `caps: Capabilities` parameter
+5. Keep current synchronous flow - just wrap IO operations
+
+**Testing:** Write tests for Capabilities implementations using TDD
+
+### Phase 3: Add Job Abstraction (No Breaking Changes)
+
+**Goal:** Introduce Job type alongside existing side effects
+
+**Tasks:**
+
+1. Create `src/actions/types.ts` with `Job` type (see §4.1)
+2. Update `ActionResult` to include optional `jobs: Job[]` field
+3. Modify existing actions to return empty jobs arrays (backward compatible)
+4. Update `applyAction()` to execute jobs if present (fall back to side effects)
+5. Write tests for job execution with mock Capabilities
+
+**Testing:** TDD - write job execution tests first
+
+### Phase 4: Migrate Actions to Job Pattern
+
+**Goal:** Convert actions from side effects to jobs
+
+**Tasks:**
+
+1. Start with simple action (e.g., makeFree) - write tests first
+2. Convert notify action to return notification job
+3. Verify sync action already uses job-like pattern
+4. Remove `sideEffect` from Action interface once all migrated
+5. Update all action tests to verify job generation
+
+**Testing:** Write tests for each action's job generation before implementation
+
+### Phase 5: Implement Runner Pattern
+
+**Goal:** Centralize event processing logic
+
+**Tasks:**
+
+1. Create `src/runner/process-event.ts` with `processEvent()` (see §4.2)
+2. Write tests with mock Capabilities first (TDD)
+3. Update `checkAndFixCalendar()` to use Runner
+4. Remove old `applyAction()` function
+5. Verify all tests pass
+
+**Testing:** TDD - write Runner tests with mocks first
+
+### Phase 6: Cleanup and Documentation
+
+**Goal:** Remove legacy code, update docs
+
+**Tasks:**
+
+1. Remove `applyAction()` from `src/actions/utils.ts`
+2. Update `CLAUDE.md` with architecture notes
+3. Add `/docs/testing.md` with test examples and patterns
+4. Run `npm run check` - address all warnings
+5. Update this refactoring plan with "COMPLETED" status
+
+### Risk Mitigation
+
+- **Test coverage:** Write tests FIRST (TDD) for each phase
+- **Incremental:** Each phase is deployable and backward compatible
+- **Rollback:** Keep old code until new code is tested and deployed
+- **User impact:** Phase 1 (bug fix) provides immediate user value
