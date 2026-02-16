@@ -25,7 +25,7 @@ export function processBatchedNotifications(): void {
 
   // Filter notifications that need to be sent (not recently nagged)
   const notificationsToSend = pendingNotifications.filter(shouldSendNotification);
-  
+
   if (notificationsToSend.length === 0) {
     console.log(`Skipping ${pendingNotifications.length} notifications (recently sent)`);
     pendingNotifications = []; // Clear the queue
@@ -34,13 +34,13 @@ export function processBatchedNotifications(): void {
 
   // Send batched email
   sendBatchedEmail(notificationsToSend);
-  
+
   // Update nag timestamps
   updateNagTimestamps(notificationsToSend);
-  
+
   // Clear the queue
   pendingNotifications = [];
-  
+
   console.log(`Sent ${notificationsToSend.length} notifications in batch`);
 }
 
@@ -50,11 +50,11 @@ export function processBatchedNotifications(): void {
 function shouldSendNotification(notification: Notifiable): boolean {
   const scriptProperties = PropertiesService.getScriptProperties();
   const lastNagTime = scriptProperties.getProperty(`nag-${notification.id}`);
-  
+
   if (!lastNagTime) {
     return true; // First time - send notification
   }
-  
+
   const now = Date.now();
   return now - Number(lastNagTime) > NAG_INTERVAL_MS;
 }
@@ -64,43 +64,49 @@ function shouldSendNotification(notification: Notifiable): boolean {
  */
 function sendBatchedEmail(notifications: Notifiable[]): void {
   // Group notifications by type
-  const groupedNotifications = notifications.reduce((groups, notification) => {
-    if (!groups[notification.type]) {
-      groups[notification.type] = [];
-    }
-    groups[notification.type].push(notification);
-    return groups;
-  }, {} as Record<string, Notifiable[]>);
+  const groupedNotifications = notifications.reduce(
+    (groups, notification) => {
+      if (!groups[notification.type]) {
+        groups[notification.type] = [];
+      }
+      groups[notification.type].push(notification);
+      return groups;
+    },
+    {} as Record<string, Notifiable[]>
+  );
 
   // Build email content
   let emailBody = '<h2>CalendarWarden Notifications</h2>\n\n';
-  
+
   // Add sections for each notification type
   Object.entries(groupedNotifications).forEach(([type, notifs]) => {
-    const typeTitle = {
-      jsonParseError: 'Configuration Errors',
-      ruleValidationError: 'Rule Validation Errors', 
-      eventNotification: 'Event Notifications'
-    }[type] || 'Other Notifications';
-    
+    const typeTitle =
+      {
+        jsonParseError: 'Configuration Errors',
+        ruleValidationError: 'Rule Validation Errors',
+        eventNotification: 'Event Notifications',
+      }[type] || 'Other Notifications';
+
     emailBody += `<h3>${typeTitle}</h3>\n`;
-    notifs.forEach(notification => {
+    notifs.forEach((notification) => {
       emailBody += `<div style="margin-bottom: 1em; padding: 1em; border-left: 3px solid #ccc;">\n`;
-      emailBody += notification.message;
+      // Use details for rich HTML content, fallback to message if details not provided
+      emailBody += notification.details || notification.message;
       emailBody += `\n</div>\n`;
     });
     emailBody += '\n';
   });
-  
+
   // Add CalendarWarden signature
   emailBody += getCalendarWardenSignature();
-  
+
   // Send email
   try {
-    const subject = notifications.length === 1 
-      ? 'CalendarWarden Notification'
-      : `CalendarWarden: ${notifications.length} notifications`;
-      
+    const subject =
+      notifications.length === 1
+        ? 'CalendarWarden Notification'
+        : `CalendarWarden: ${notifications.length} notifications`;
+
     sendEmail(emailBody, {
       'Content-Type': 'text/html; charset=UTF-8',
       Subject: subject,
@@ -117,8 +123,8 @@ function sendBatchedEmail(notifications: Notifiable[]): void {
 function updateNagTimestamps(notifications: Notifiable[]): void {
   const scriptProperties = PropertiesService.getScriptProperties();
   const now = Date.now().toString();
-  
-  notifications.forEach(notification => {
+
+  notifications.forEach((notification) => {
     scriptProperties.setProperty(`nag-${notification.id}`, now);
   });
 }

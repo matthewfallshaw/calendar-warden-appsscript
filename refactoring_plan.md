@@ -443,6 +443,45 @@ The nags system is responsible for:
 - Composing complete emails with multiple messages
 - Adding CalendarWarden signature to each email (P3 compliance)
 
+### 6.1 Nag Interval & Statement View
+
+**Correct behavior (per original design):**
+
+(a) **Email trigger**: Send an email if at least ONE notifiable should be notified (is new OR hasn't been notified for NAG_INTERVAL_MS)
+(b) **Email contents**: When email is sent, include ALL notifiables (provides complete "statement" of outstanding issues)
+(c) **Timestamp updates**: Update timestamps for ALL notifiables included in the email
+
+This ensures users get a complete picture of all outstanding issues whenever any issue needs attention.
+
+**Current implementation bug:**
+
+`src/notifications/service.ts` incorrectly filters notifiables and only sends those past their interval:
+```ts
+const notificationsToSend = pendingNotifications.filter(shouldSendNotification);
+sendBatchedEmail(notificationsToSend); // BUG: Should send ALL, not just filtered
+```
+
+**Fix required (Phase 1.75):**
+
+```ts
+// Check if ANY notifiable needs sending (trigger decision)
+const needsSending = pendingNotifications.some(shouldSendNotification);
+
+if (!needsSending) {
+  return; // No email needed
+}
+
+// Send ALL notifiables (statement view)
+sendBatchedEmail(pendingNotifications);
+
+// Update timestamps for ALL sent
+updateNagTimestamps(pendingNotifications);
+```
+
+**Cleanup mechanism:**
+
+`clearOldNagTimestamps()` (triggered daily) removes timestamps older than NAG_CLEANUP_INTERVAL_MS (48 hours - 2x the nag interval). This prevents unbounded growth of ScriptProperties.
+
 ---
 
 ## 7) Recurring Events
@@ -1041,6 +1080,11 @@ All implementation must follow TDD practices:
 
 **Rationale**: Testing IO in Google Apps Script is slow, brittle, and quota-limited. The architecture enables fast, reliable testing by separating pure logic from IO. TDD ensures correctness and prevents regressions during migration from the current synchronous architecture.
 
+**P7. Replace, then prune**
+
+Don't delete something because you intend to replace it. Replace it, then delete.
+Don't delete something because you intend to talk to me about it. Talk to me, then delete.
+
 ---
 
 ## 12) Testing Strategy & TDD Approach
@@ -1334,20 +1378,42 @@ Current sync implementation handles basic recurring events. Future enhancements:
 
 ### Critical Bugs Found
 
-❌ **Rule Validation Notifiables Not Sent** (Policy P2 Violation)
+✅ **Rule Validation Notifiables Not Sent** (Policy P2 Violation) - FIXED
 
-- Location: `src/calendar/processor.ts:19`
-- Issue: `notifiables` extracted from `getRulesFromProperties()` but never sent
-- Fix required: Call `addNotification()` for each notifiable before processing events
-- Impact: Users don't receive configuration error notifications
+- Location: `src/calendar/processor.ts:22`
+- Status: Fixed - notifiables are now sent to users
+- Fix date: 2025-11-05
+
+✅ **Sync Action Logging Violations** (Policy P1 Violation) - FIXED
+
+- Location: `src/actions/sync.ts:139-143, 157-159`
+- Status: Fixed - logs now added BEFORE all IO operations
+- Fix date: 2025-11-05
+- Tests: Added comprehensive sync action tests (7 new tests)
+
+### Other Issues Found
+
+✅ **Deep Equality Check Using JSON.stringify** - FIXED
+
+- Location: `src/actions/sync.ts:248`
+- Status: Fixed - now uses `fast-deep-equal` library
+- Fix date: 2025-11-05
+- Note: Reviewed all JSON.stringify usages in codebase - all others are legitimate (serialization/display)
+
+✅ **Confusing Variable Naming** - FIXED
+
+- Location: `src/calendar/processor.ts:27`
+- Status: Fixed - renamed `processedEvent` to `currentEvent`
+- Fix date: 2025-11-05
 
 ### Test Status
 
-**Actual Test Results:**
+**Actual Test Results (as of 2025-11-05):**
 
-- 58 passing tests
-- 8 failing tests (notification integration, schema message format mismatches)
-- Current tests use real GAS APIs (slow, brittle)
+- ✅ 73 passing tests (all passing!)
+- Test files: 7 passed (added test/actions/sync.test.ts)
+- Added test helpers: `test/helpers/factories.ts`, `test/helpers/mocks.ts`
+- Current tests use real GAS APIs (slow, brittle) - needs Phase 2 refactoring
 
 **Test Requirements:**
 
@@ -1373,24 +1439,348 @@ Current sync implementation handles basic recurring events. Future enhancements:
 
 The current implementation uses a **synchronous action model** where actions directly mutate events and perform IO. The target uses an **async job model** where actions return pure transforms plus deferred IO jobs. This migration can be done incrementally without a big-bang rewrite.
 
-### Phase 1: Fix Critical Bug (Immediate)
+### Phase 1: Fix Critical Bug (Immediate) - ✅ COMPLETED
 
 **Goal:** Fix rule validation notifiables not being sent
 
+**Status:** COMPLETED 2025-11-05
+
 **Tasks:**
 
-1. In `src/calendar/processor.ts`, after line 19:
+1. ✅ In `src/calendar/processor.ts`, after line 19 - added notifiable sending
+2. ✅ Tests passing (66/66)
+3. ✅ All test suite passing
 
-   ```ts
-   const { rules, notifiables } = rulesResult.value;
+### Phase 1.5: Fix P1 Logging Violations (Immediate) - ✅ COMPLETED
 
-   // NEW: Send rule validation errors to user
-   notifiables.forEach((notifiable) => addNotification(notifiable));
-   ```
+**Goal:** Fix sync action logging to comply with Policy P1
 
-2. Write test verifying notifiables are sent
-3. Run full test suite, fix any failures
-4. Deploy and verify users receive configuration error emails
+**Status:** COMPLETED 2025-11-05
+
+**Tasks:**
+
+1. ✅ Write failing tests first (TDD approach)
+   - Created `test/actions/sync.test.ts` with 7 comprehensive tests
+   - Tests verify P1 policy: logs added before IO operations
+   - Created reusable test helpers in `test/helpers/`
+
+2. ✅ Fix `updateSyncedEvent()` in `src/actions/sync.ts:139-143`
+   - Moved `addEventLog()` call BEFORE `patchCalendarEvent()`
+   - Logs now persist correctly
+
+3. ✅ Fix `createSyncedEvent()` in `src/actions/sync.ts:157-159`
+   - Moved `addEventLog()` call BEFORE `Calendar.Events.insert()`
+   - Logs now persist correctly
+
+4. ✅ Replace `JSON.stringify()` comparison with `fast-deep-equal` (line 248)
+   - Now uses `isEqual()` from `fast-deep-equal` library
+   - Reviewed all codebase JSON.stringify usages - all others legitimate
+
+5. ✅ Fix confusing variable naming in `src/calendar/processor.ts:27`
+   - Renamed `processedEvent` → `currentEvent`
+
+6. ✅ Run full test suite to verify fixes
+   - All 73 tests passing
+   - Lint, format, type-check all pass
+
+### Phase 1.75: Test Architecture & Coverage (Pre-Phase 2) - 🔄 IN PROGRESS
+
+**Goal:** Establish clean test patterns and cover untested code we're keeping before introducing Capabilities interface
+
+**Status:** IN PROGRESS 2025-11-05
+
+**Why This Phase:** Testing pure business logic now (with current GAS mock patterns) prevents rework later. Once we have good test coverage, migrating to Capabilities-based mocking will be straightforward. Testing untested code after changing the architecture would be wasteful.
+
+#### Part A: Fix Test Architecture Anti-Patterns
+
+These fixes establish patterns all future tests will follow.
+
+**A1. Refactor web/handlers.test.ts (currently over-mocked)**
+
+Current problems:
+- Mocks 8 different modules
+- Tests implementation (which functions called) not behavior (actual responses)
+- Brittle - breaks when refactoring internals
+
+Fix approach:
+- Mock only IO boundary (Calendar API, PropertiesService)
+- Let validation, action creation, and processing run for real
+- Test actual HTML response content and error messages
+- Remove `expect(functionName).toHaveBeenCalledWith(...)` assertions
+
+**A2. Improve processor.test.ts coverage**
+
+Current problems:
+- Only 4 test cases for core module
+- Missing: rule `continue` behavior, multiple rules, error paths
+
+Fix approach:
+- Add tests for rule `continue` flag (stop vs keep processing)
+- Test multiple rules applying to same event
+- Test rule evaluation order
+- Mock only Calendar API
+
+**A3. Consolidate duplicate mock setup**
+
+Current problem:
+- `test/actions/sync.test.ts` duplicates 20 lines of mock code that exists in `test/helpers/mocks.ts`
+
+Fix approach:
+- Update sync.test.ts to use `mockActionUtils()` from helpers
+- Document helper usage patterns in test/helpers/README.md (create)
+
+#### Part B: Align Type Definitions with Plan
+
+**B1. Fix Notifiable type definition (P5 compliance)**
+
+Current state (src/types/rules.ts:28):
+```ts
+export interface Notifiable {
+  type: 'jsonParseError' | 'ruleValidationError' | 'eventNotification'; // Wrong field name
+  id: string;
+  message: string;
+  details?: string;
+  // Missing: timestamp field
+}
+```
+
+Target state (per §6):
+```ts
+// Add constants (P5 compliance)
+export const NOTIFIABLE_KIND = {
+  jsonParseError: 'jsonParseError',
+  ruleValidationError: 'ruleValidationError',
+  eventNotification: 'eventNotification',
+} as const;
+
+export type NotifiableKind = (typeof NOTIFIABLE_KIND)[keyof typeof NOTIFIABLE_KIND];
+
+export interface Notifiable {
+  kind: NotifiableKind; // Renamed from 'type'
+  id: string;
+  message: string;
+  details?: string;
+  timestamp: Date; // Added
+}
+```
+
+Updates required:
+- src/types/rules.ts: Add constants, rename field, add timestamp
+- src/notifications/service.ts: Use `kind` instead of `type`
+- src/rules/schema.ts: Use NOTIFIABLE_KIND constants when creating notifiables
+- Update all code creating Notifiables to include timestamp
+
+#### Part C: Test Untested Pure Functions
+
+These are pure business logic with ZERO test coverage. Must be tested before Phase 2.
+
+**C1. Test recursive matcher (CRITICAL - 0% coverage)**
+
+File: Create `test/rules/recursive-matcher.test.ts`
+
+Test cases required:
+- Primitive matchers: summaryRegex, descriptionRegex, transparency
+- AND logic: all conditions must match
+- OR logic: any condition matches
+- NOT logic: inverts result
+- Complex nesting: AND inside OR, NOT inside AND, etc.
+- Edge cases: empty matchers, null/undefined fields
+
+Estimated: 15-20 test cases
+
+**C2. Test template processing (HIGH PRIORITY - 0% coverage)**
+
+File: Create `test/utils/templates.test.ts`
+
+Current implementation (`src/utils/templates.ts`):
+```ts
+export function processTemplate(template: string, context: Record<string, string>): string {
+  const regex = /\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g;
+  return template.replace(regex, (match, key) => {
+    return context.hasOwnProperty(key) ? context[key] : match;
+  });
+}
+```
+
+Missing feature (per §3): Escaped newline support `\\n` → `\n`
+
+Test cases required:
+- Variable substitution: `{{event.summary}}` → actual value
+- Nested keys: `{{calendar.source.name}}` → actual value
+- Missing keys: `{{unknown.key}}` → unchanged placeholder
+- Empty context values: `{{event.summary}}` with empty string
+- Multiple substitutions in one template
+- **NEW**: Escaped newlines: `First line\\nSecond line` → actual newline
+- Malformed templates: `{{unclosed`, `no-braces`
+
+Implementation task:
+- Add newline conversion to processTemplate: `result.replace(/\\n/g, '\n')`
+
+**C3. Improve getCalendarName() implementation (REQUIRED)**
+
+Current stub (`src/utils/templates.ts:15`):
+```ts
+export function getCalendarName(calendarId: string): string {
+  // For now, just return the calendar ID
+  // In the future, this could lookup actual calendar names
+  return calendarId;
+}
+```
+
+Target implementation:
+```ts
+export function getCalendarName(calendarId: string): string {
+  try {
+    const calendar = Calendar.CalendarList.get(calendarId);
+    return calendar.summary || calendarId;
+  } catch (error) {
+    console.warn(`Could not fetch calendar name for ${calendarId}:`, error);
+    return calendarId; // Fallback to ID on error
+  }
+}
+```
+
+Test cases required:
+- Successful lookup returns calendar name
+- Failed lookup returns calendar ID
+- Caching behavior (if implemented)
+
+Note: This function performs IO, so tests will need to mock Calendar.CalendarList.get
+
+**C4. Test and fix notification service (CRITICAL - 0% coverage + bug)**
+
+File: Create `test/notifications/service.test.ts`
+
+Current implementation (`src/notifications/service.ts`) has a bug (see §6.1):
+- Currently: filters notifiables and sends only those past interval
+- Correct: send ALL notifiables if ANY needs sending (statement view)
+
+Test cases required (write FIRST per TDD):
+- `addNotification()`: adds to pending queue
+- `processBatchedNotifications()`: triggers email when ANY notifiable needs sending
+- **Statement view**: when triggered, sends ALL notifiables (not just filtered ones)
+- **Timestamp updates**: updates timestamps for ALL sent notifiables
+- Nag interval: no email if all notifiables were sent recently
+- Nag interval: email sent when at least one notifiable is past interval
+- Grouping: multiple notification kinds grouped correctly in email
+- Empty queue: no email sent
+- Email formatting: CalendarWarden signature added (P3 compliance)
+- Error handling: email send failure doesn't break system
+
+Fix implementation:
+```ts
+// BEFORE (incorrect):
+const notificationsToSend = pendingNotifications.filter(shouldSendNotification);
+if (notificationsToSend.length === 0) return;
+sendBatchedEmail(notificationsToSend);
+updateNagTimestamps(notificationsToSend);
+
+// AFTER (correct):
+const needsSending = pendingNotifications.some(shouldSendNotification);
+if (!needsSending) return;
+sendBatchedEmail(pendingNotifications); // ALL notifiables
+updateNagTimestamps(pendingNotifications); // ALL timestamps
+```
+
+Note: Will need to mock PropertiesService, sendEmail
+
+Estimated: 12-15 test cases
+
+**C5. Test notification cleanup (coverage needed)**
+
+File: Add tests to `test/notifications/service.test.ts` or create `test/notifications/cleanup.test.ts`
+
+Current implementation (`src/notifications/cleanup.ts:clearOldNagTimestamps()`):
+- Removes nag timestamps older than NAG_CLEANUP_INTERVAL_MS
+- Prevents unbounded growth of ScriptProperties
+
+Test cases required:
+- Deletes timestamps older than cleanup interval
+- Keeps timestamps newer than cleanup interval
+- Only touches properties with NAG_PROPERTY_PREFIX (`nag-`)
+- Handles empty properties
+- Handles properties with non-numeric values
+
+Note: Will need to mock PropertiesService
+
+Estimated: 5-6 test cases
+
+#### Part D: Expand Test Infrastructure
+
+**D1. Expand test factories (test/helpers/factories.ts)**
+
+Add missing factories for untested code:
+```ts
+export function createMockRule(overrides?: Partial<Rule>): Rule;
+export function createMockMatcher(overrides?: Partial<RecursiveMatcher>): RecursiveMatcher;
+export function createTemplateContext(overrides?: Record<string, string>): Record<string, string>;
+export function createNotifiable(overrides?: Partial<Notifiable>): Notifiable;
+```
+
+**D2. Create mock Capabilities structure (future-proofing)**
+
+File: Create `test/helpers/capabilities.ts`
+
+Even though Capabilities interface doesn't exist yet, create the mock structure now:
+```ts
+// Mock structure aligned with Phase 2 Capabilities interface (§10.1)
+export function createMockCapabilities(overrides?: Partial<Capabilities>) {
+  return {
+    calendar: {
+      upcoming: vi.fn().mockResolvedValue([]),
+      patch: vi.fn((event) => Promise.resolve(event)),
+      insert: vi.fn((event) => Promise.resolve({ ...event, id: 'new-id' })),
+      nameOf: vi.fn((id) => id),
+    },
+    log: vi.fn(),
+    ...overrides,
+  };
+}
+```
+
+Benefit: When Phase 2 implements Capabilities interface, test infrastructure is ready.
+
+**D3. Document test patterns**
+
+File: Create `test/helpers/README.md`
+
+Document:
+- When to use each factory
+- When to use centralized mocks vs inline mocks
+- Test structure standards (describe blocks, beforeEach usage)
+- Examples of good vs bad test patterns
+
+**D4. Clarify test/setup.ts TODO**
+
+Current confusing TODO:
+```ts
+/* TODO: Isn't **all of this** already done by the @types/google-apps-script package? Why are we
+doing this work? */
+```
+
+Replace with clarifying comment:
+```ts
+// Mock Google Apps Script runtime globals for testing
+// Note: @types/google-apps-script provides TYPE definitions only
+//       This file provides RUNTIME mock implementations for tests
+// After Phase 2 (Capabilities), most tests will use mock Capabilities instead
+```
+
+#### Success Criteria
+
+- ✅ All 73+ tests passing (added ~40-50 new tests)
+- ✅ Test coverage: recursive matcher 100%, templates 100%, notifications 100%, cleanup 100%
+- ✅ No duplicated mock setup across test files
+- ✅ Notifiable type aligned with plan (kind field, timestamp, constants)
+- ✅ Template system supports escaped newlines (`\\n` → actual newline)
+- ✅ getCalendarName() looks up actual calendar names via Calendar.CalendarList.get
+- ✅ **Nags statement view bug fixed**: sends ALL notifiables when ANY needs sending
+- ✅ web/handlers.test.ts tests behavior not implementation
+- ✅ processor.test.ts has comprehensive coverage (continue flag, multiple rules)
+- ✅ Test infrastructure ready for Phase 2 (mock Capabilities structure exists)
+- ✅ npm run check passes with no warnings
+
+**Result:** Solid foundation for Phase 2. All pure business logic tested, critical nags bug fixed, test patterns clean, ready for Capabilities-based testing.
 
 ### Phase 2: Introduce Capabilities Interface
 

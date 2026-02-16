@@ -10,15 +10,14 @@ describe('StringToRulesSchema', () => {
   describe('JSON parsing errors', () => {
     it('should convert JSON parse errors to notifiables', () => {
       const invalidJson = '{ invalid json }';
-      
+
       const result = StringToRulesSchema.parse(invalidJson);
-      
+
       expect(result.rules).toHaveLength(0);
       expect(result.notifiables).toHaveLength(1);
       expect(result.notifiables[0].type).toBe('jsonParseError');
       expect(result.notifiables[0].message).toBe('Rules configuration JSON parse error');
-      expect(result.notifiables[0].emailBody).toContain('JSON parsing error');
-      expect(result.notifiables[0].emailBody).toContain('CalendarWarden');
+      expect(result.notifiables[0].details).toContain('JSON parsing error');
     });
 
     it('should handle empty or malformed JSON', () => {
@@ -33,14 +32,14 @@ describe('StringToRulesSchema', () => {
   describe('array validation', () => {
     it('should convert non-array data to notifiables', () => {
       const nonArrayData = JSON.stringify({ not: 'an array' });
-      
+
       const result = StringToRulesSchema.parse(nonArrayData);
-      
+
       expect(result.rules).toHaveLength(0);
       expect(result.notifiables).toHaveLength(1);
       expect(result.notifiables[0].type).toBe('ruleValidationError');
       expect(result.notifiables[0].message).toBe('Rules configuration must be an array');
-      expect(result.notifiables[0].emailBody).toContain('must be an array');
+      expect(result.notifiables[0].details).toContain('must be an array');
     });
   });
 
@@ -76,14 +75,14 @@ describe('StringToRulesSchema', () => {
           actions: ['makeFree'],
         },
       ]);
-      
+
       const result = StringToRulesSchema.parse(invalidRules);
-      
+
       expect(result.rules).toHaveLength(1); // One valid rule
       expect(result.notifiables).toHaveLength(1); // One invalid rule
       expect(result.notifiables[0].type).toBe('ruleValidationError');
       expect(result.notifiables[0].message).toBe('Rule 1 validation failed');
-      expect(result.notifiables[0].emailBody).toContain('validation errors in rule 1');
+      expect(result.notifiables[0].details).toContain('Validation errors in rule 1');
     });
 
     it('should handle multiple rule validation errors', () => {

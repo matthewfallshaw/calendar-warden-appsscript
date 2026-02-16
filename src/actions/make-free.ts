@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Action, ActionSchemaType } from './Action';
 import type { EventWithCalendarId } from '../types';
+import { TRANSPARENCY } from '../types/rules';
 import { eventActionLink, eventActionURL } from '../utils/formatting';
 
 const ACTION_TYPE = 'makeFree' as const;
@@ -9,11 +10,13 @@ export const makeFreeSchema: ActionSchemaType = z.literal(ACTION_TYPE).transform
   (): Action => ({
     type: ACTION_TYPE,
     transform: (event: EventWithCalendarId) => {
-      if (event.transparency === 'transparent' && !event.description?.includes('[busy]')) {
+      const isAlreadyFree =
+        event.transparency === TRANSPARENCY.transparent && !event.description?.includes('[busy]');
+      if (isAlreadyFree) {
         return event; // No change needed
       }
 
-      let transformed = { ...event, transparency: 'transparent' as const };
+      let transformed = { ...event, transparency: TRANSPARENCY.transparent };
       if (transformed.description?.includes('[busy]')) {
         transformed.description = transformed.description.replace(/\n?\[busy\]/, '');
       }

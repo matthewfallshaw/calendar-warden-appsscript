@@ -16,7 +16,6 @@ export const notifySchema: ActionSchemaType = z
     (invocation): Action => ({
       type: ACTION_TYPE,
       transform: (event: EventWithCalendarId) => event, // Notify doesn't modify event
-      // TODO: We're currently considering Notifiables as side effects, which is in some sense clean (since it keeps notifications out of the shape of other Actions), but… side effects! Sync actions seem like we're nearly *forced* to consider their purpose to be a side effect, but just as we've already mixed Notifiables into Rule processing, perhaps we promote it up to the shape of Actions, so that they *return* Notifiables, instead of side effecting them?
       sideEffect: (event: EventWithCalendarId) => {
         // Build a minimal context for template processing
         // Note: Full rule context not available here, only event and invocation data

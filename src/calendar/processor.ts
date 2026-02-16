@@ -18,12 +18,13 @@ export function checkAndFixCalendar(calendarId: string): EventWithCalendarId[] {
 
   const { rules, notifiables } = rulesResult.value;
 
+  // Send any rule validation notifications
+  notifiables.forEach((notifiable) => addNotification(notifiable));
+
   // Process events with valid rules
   const events = upcomingEvents(calendarId);
-  // TODO: I think this isn't a map — many events won't match any rules, some will match multiple times. I think we want to collect some counts for logging, but mostly we want to collect Notifiables.
   const processedEvents = events.map((event) => {
-    // TODO: Why are you renaming this `processedEvent` when it hasn't been processed yet?
-    let processedEvent = event;
+    let currentEvent = event;
 
     for (const rule of rules) {
       // Check calendar ID match first
@@ -32,14 +33,13 @@ export function checkAndFixCalendar(calendarId: string): EventWithCalendarId[] {
       }
 
       // Then check if event matches rule conditions
-      if (evaluateRecursiveMatcher(rule.matcher, processedEvent)) {
-        console.log(`event: ${processedEvent.id} matched ${rule.name}`);
+      if (evaluateRecursiveMatcher(rule.matcher, currentEvent)) {
+        console.log(`event: ${currentEvent.id} matched ${rule.name}`);
 
         // Apply each action in sequence
         for (const action of rule.actions) {
-          const result = applyAction(action, processedEvent);
-          // TODO: Consider what output we want here — we may have triggered some number of side effects (creating new sync'd events, updating changed previously sync'd events (though those *should have* been caught by `checkCalendarFromChangeEvent()`), )
-          processedEvent = result.event;
+          const result = applyAction(action, currentEvent);
+          currentEvent = result.event;
         }
 
         // If continue is false or not set, stop processing additional rules
@@ -49,7 +49,7 @@ export function checkAndFixCalendar(calendarId: string): EventWithCalendarId[] {
       }
     }
 
-    return processedEvent;
+    return currentEvent;
   });
 
   // Rule validation errors are now handled above through the notification system

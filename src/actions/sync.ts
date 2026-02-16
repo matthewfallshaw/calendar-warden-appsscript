@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import isEqual from 'fast-deep-equal';
 import { patchCalendarEvent, upcomingEvents } from '../calendar/events';
 import type { EventWithCalendarId } from '../types';
 import { getCalendarName, processTemplate } from '../utils/templates';
@@ -136,11 +137,12 @@ function updateSyncedEvent(
   // Update the event if there are changes
   const hasChanges = hasEventChanges(existingEvent, updatedEvent);
   if (hasChanges) {
-    const patchedEvent = patchCalendarEvent(updatedEvent);
-
-    // Add sync log to the patched event
+    // P1: Add log BEFORE IO operation
     const logMessage = `synced from ${getCalendarName(sourceEvent.calendarId)}`;
-    addEventLog(patchedEvent, logMessage);
+    const eventWithLog = addEventLog(updatedEvent, logMessage);
+
+    // Now persist to calendar
+    patchCalendarEvent(eventWithLog);
 
     console.log(`Updated sync'd event ${existingEvent.id} in ${config.targetCalendarId}`);
   }
@@ -153,20 +155,14 @@ function createSyncedEvent(sourceEvent: EventWithCalendarId, config: SyncConfig)
   // Build new event from source
   const newEvent = buildSyncedEventFromSource(sourceEvent, config);
 
+  // P1: Add log BEFORE IO operation
+  const logMessage = `synced from ${getCalendarName(sourceEvent.calendarId)}`;
+  const eventWithLog = addEventLog(newEvent, logMessage);
+
   try {
     // Create the event in target calendar
-    const createdEvent = Calendar.Events?.insert(newEvent, config.targetCalendarId);
+    const createdEvent = Calendar.Events?.insert(eventWithLog, config.targetCalendarId);
     if (createdEvent && createdEvent.id) {
-      const eventWithCalendarId: EventWithCalendarId = {
-        ...createdEvent,
-        calendarId: config.targetCalendarId,
-        id: createdEvent.id,
-      };
-
-      // Add sync log to the created event
-      const logMessage = `synced from ${getCalendarName(sourceEvent.calendarId)}`;
-      addEventLog(eventWithCalendarId, logMessage);
-
       console.log(`Created sync'd event ${createdEvent.id} in ${config.targetCalendarId}`);
     }
   } catch (error) {
@@ -227,6 +223,7 @@ function buildSyncedEventFromSource(
 
 /**
  * Check if an event has meaningful changes (excluding extended properties and log blocks)
+ * Uses deep equality comparison to detect actual changes in field values.
  */
 function hasEventChanges(oldEvent: EventWithCalendarId, newEvent: EventWithCalendarId): boolean {
   // Compare key event fields
@@ -245,15 +242,10 @@ function hasEventChanges(oldEvent: EventWithCalendarId, newEvent: EventWithCalen
     const oldValue = (oldEvent as unknown as Record<string, unknown>)[field];
     const newValue = (newEvent as unknown as Record<string, unknown>)[field];
 
-    /* TODO:
-    Search the codebase for all instances of JSON.stringify. Really seems to me that we want a
-    deterministicStringify() function that we can use instead, that properly deep-sorts the object
-    before stringifying it.
-    (Not all instances of JSON.stringify are bad; In this particular instance I think you want
-    Lodash isEqual. (I humbly recommend wrapping both whatever implementation of
-    deterministicStringify you choose, and Lodash isEqual in helper functions).)
-    */
-    if (JSON.stringify(oldValue) !== JSON.stringify(newValue)) {
+    // Use fast-deep-equal for reliable deep comparison (handles key ordering correctly)
+    // Note: Other JSON.stringify usages in codebase reviewed - all are legitimate
+    // (serialization for storage or display), not object comparison.
+    if (!isEqual(oldValue, newValue)) {
       return true;
     }
   }

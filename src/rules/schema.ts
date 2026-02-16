@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { ActionSchema } from '../actions/registry';
-import type { Notifiable, RecursiveMatcher, Rule } from '../types/rules';
 import stringify from 'json-stable-stringify';
 
 /**
@@ -8,7 +7,7 @@ import stringify from 'json-stable-stringify';
  */
 function generateStableId(data: unknown, prefix: string): string {
   const dataString = stringify(data) || '';
-  
+
   // Use SHA-256 in Google Apps Script environment, simple hash for tests
   if (typeof Utilities !== 'undefined') {
     const hash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, dataString);
@@ -19,7 +18,7 @@ function generateStableId(data: unknown, prefix: string): string {
     let hash = 0;
     for (let i = 0; i < dataString.length; i++) {
       const char = dataString.charCodeAt(i);
-      hash = ((hash << 5) - hash) + char;
+      hash = (hash << 5) - hash + char;
       hash = hash & hash; // Convert to 32-bit integer
     }
     return `${prefix}-${Math.abs(hash).toString(16).substring(0, 8)}`;
@@ -39,12 +38,24 @@ const RegexSchema = z.string().transform((val, ctx) => {
   }
 });
 
-// Processed schema with RegExp objects
-const PrimitiveMatcherSchema = z.object({
-  summaryRegex: RegexSchema.optional(),
-  descriptionRegex: RegexSchema.optional(),
-  transparency: z.enum(['transparent', 'opaque']).optional(),
-});
+// Processed schema with RegExp objects - use discriminated union to require at least one field
+const PrimitiveMatcherSchema = z.union([
+  z.object({
+    summaryRegex: RegexSchema,
+    descriptionRegex: RegexSchema.optional(),
+    transparency: z.enum([TRANSPARENCY.transparent, TRANSPARENCY.opaque]).optional(),
+  }),
+  z.object({
+    summaryRegex: RegexSchema.optional(),
+    descriptionRegex: RegexSchema,
+    transparency: z.enum([TRANSPARENCY.transparent, TRANSPARENCY.opaque]).optional(),
+  }),
+  z.object({
+    summaryRegex: RegexSchema.optional(),
+    descriptionRegex: RegexSchema.optional(),
+    transparency: z.enum([TRANSPARENCY.transparent, TRANSPARENCY.opaque]),
+  }),
+]);
 
 // Recursive matcher schema
 const RecursiveMatcherSchema: z.ZodType<RecursiveMatcher> = z.lazy(() =>
@@ -85,10 +96,12 @@ export const StringToRulesSchema = z
       notifiables.push({
         type: 'jsonParseError',
         id: generateStableId(jsonString, 'json-parse-error'),
-        message: 
+        message: 'Rules configuration JSON parse error',
+        details:
           `<p><strong>JSON parsing error in rules configuration:</strong></p>` +
           `<p><code>${parseError.message}</code></p>` +
-          `<p>Please check your Script Properties and ensure the 'rules' property contains valid JSON.</p>`,
+          `<p>Please check your Script Properties and ensure the 'rules' ` +
+          `property contains valid JSON.</p>`,
         timestamp: new Date(),
       });
 
@@ -101,7 +114,8 @@ export const StringToRulesSchema = z
       notifiables.push({
         type: 'ruleValidationError',
         id: generateStableId(rulesData, 'rules-not-array'),
-        message: 
+        message: 'Rules configuration must be an array',
+        details:
           `<p><strong>Rules configuration error:</strong></p>` +
           `<p>The rules configuration must be an array of rule objects, ` +
           `but received: ${typeof rulesData}</p>` +
@@ -127,7 +141,8 @@ export const StringToRulesSchema = z
         notifiables.push({
           type: 'ruleValidationError',
           id: generateStableId({ index, rule: ruleData }, 'rule-validation-error'),
-          message: `
+          message: `Rule ${index + 1} validation failed`,
+          details: `
             <p><strong>Validation errors in rule ${index + 1}:</strong></p>
             <div>${errorDetails}</div>
             <p><strong>Rule content:</strong></p>

@@ -8,11 +8,22 @@ export function getRulesFromProperties(): Result<
 > {
   const rulesJson = PropertiesService.getScriptProperties().getProperty(CALENDAR_RULES_PROPERTY);
   if (!rulesJson) {
-    // TODO: What!? If no rules, then `ok: true`? Surely this is an error that needs to become a Notifiable!
-    return { ok: true, value: { rules: [], notifiables: [] } };
+    // No rules configured - notify the user
+    const notifiable: Notifiable = {
+      type: 'ruleValidationError',
+      id: 'no-rules-configured',
+      message: 'No rules configured',
+      details:
+        `<p><strong>No calendar rules found:</strong></p>` +
+        `<p>CalendarWarden is running but no rules are configured in Script ` +
+        `Properties.</p>` +
+        `<p>Please add rules to the '${CALENDAR_RULES_PROPERTY}' property to ` +
+        `enable calendar monitoring.</p>`,
+      timestamp: new Date(),
+    };
+    return { ok: true, value: { rules: [], notifiables: [notifiable] } };
   }
 
-  // TODO: Zod `parse` in a try block seems worse than Zod `safeparse`!
   try {
     // Use the new StringToRulesSchema that handles JSON parsing and validation errors
     // by converting them to Notifiable objects for the nag system

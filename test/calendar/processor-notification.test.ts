@@ -23,7 +23,7 @@ describe('checkAndFixCalendar notification integration', () => {
       type: 'ruleValidationError',
       id: 'test-error-1',
       message: 'Rule 1 validation failed',
-      emailBody: '<p>Test validation error</p>',
+      details: '<p>Test validation error</p>',
       timestamp: new Date(),
     };
 
@@ -47,14 +47,14 @@ describe('checkAndFixCalendar notification integration', () => {
         type: 'jsonParseError',
         id: 'json-error-1',
         message: 'JSON parse error',
-        emailBody: '<p>JSON error</p>',
+        details: '<p>JSON error</p>',
         timestamp: new Date(),
       },
       {
         type: 'ruleValidationError',
         id: 'validation-error-1',
         message: 'Rule validation error',
-        emailBody: '<p>Validation error</p>',
+        details: '<p>Validation error</p>',
         timestamp: new Date(),
       },
     ];
@@ -100,22 +100,20 @@ describe('checkAndFixCalendar notification integration', () => {
     expect(addNotification).not.toHaveBeenCalled();
   });
 
-  it('should log notification count when notifications are sent', () => {
-    const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    
+  it('should add all notifiables when multiple errors exist', () => {
     const mockNotifiables: Notifiable[] = [
       {
         type: 'ruleValidationError',
         id: 'test-1',
         message: 'Error 1',
-        emailBody: '<p>Error 1</p>',
+        details: '<p>Error 1</p>',
         timestamp: new Date(),
       },
       {
         type: 'ruleValidationError',
         id: 'test-2',
         message: 'Error 2',
-        emailBody: '<p>Error 2</p>',
+        details: '<p>Error 2</p>',
         timestamp: new Date(),
       },
     ];
@@ -130,8 +128,9 @@ describe('checkAndFixCalendar notification integration', () => {
 
     checkAndFixCalendar(mockCalendarId);
 
-    expect(consoleSpy).toHaveBeenCalledWith('Sent 2 rule validation notifications');
-    
-    consoleSpy.mockRestore();
+    // Verify both notifications were added
+    expect(addNotification).toHaveBeenCalledTimes(2);
+    expect(addNotification).toHaveBeenNthCalledWith(1, mockNotifiables[0]);
+    expect(addNotification).toHaveBeenNthCalledWith(2, mockNotifiables[1]);
   });
 });

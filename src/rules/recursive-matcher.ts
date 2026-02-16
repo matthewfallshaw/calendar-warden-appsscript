@@ -24,16 +24,18 @@ export function evaluateRecursiveMatcher(
   // Handle primitive matcher (TypeScript knows this is PrimitiveMatcher after the above checks)
   const primitive = matcher as PrimitiveMatcher;
 
-  // Check summary regex
-  if (primitive.summaryRegex && event.summary) {
-    if (!primitive.summaryRegex.test(event.summary)) {
+  // Check summary regex - treat undefined/null as empty string
+  if (primitive.summaryRegex) {
+    const summary = event.summary ?? '';
+    if (!primitive.summaryRegex.test(summary)) {
       return false;
     }
   }
 
-  // Check description regex
-  if (primitive.descriptionRegex && event.description) {
-    if (!primitive.descriptionRegex.test(event.description)) {
+  // Check description regex - treat undefined/null as empty string
+  if (primitive.descriptionRegex) {
+    const description = event.description ?? '';
+    if (!primitive.descriptionRegex.test(description)) {
       return false;
     }
   }

@@ -1,15 +1,22 @@
+// Transparency constants (P5 compliance - no magic strings)
+export const TRANSPARENCY = {
+  transparent: 'transparent',
+  opaque: 'opaque',
+} as const;
+
+export type TransparencyValue = (typeof TRANSPARENCY)[keyof typeof TRANSPARENCY];
+
 // Recursive matcher system
-export type PrimitiveMatcher = {
-  summaryRegex?: RegExp;
-  descriptionRegex?: RegExp;
-  transparency?: 'transparent' | 'opaque';
-  // add any required other basic tests that can be applied to EventWithCalendarIds
-};
+// Use type system to prevent empty matchers - require at least one condition
+export type PrimitiveMatcher =
+  | { summaryRegex: RegExp; descriptionRegex?: RegExp; transparency?: TransparencyValue }
+  | { summaryRegex?: RegExp; descriptionRegex: RegExp; transparency?: TransparencyValue }
+  | { summaryRegex?: RegExp; descriptionRegex?: RegExp; transparency: TransparencyValue };
 
 export type RecursiveMatcher =
   | PrimitiveMatcher
-  | { and: RecursiveMatcher[] }
-  | { or: RecursiveMatcher[] }
+  | { and: [RecursiveMatcher, ...RecursiveMatcher[]] } // At least one element
+  | { or: [RecursiveMatcher, ...RecursiveMatcher[]] } // At least one element
   | { not: RecursiveMatcher };
 
 // Rule structure
@@ -19,25 +26,6 @@ export interface Rule {
   matcher: RecursiveMatcher; // Recursive boolean logic for event matching
   actions: import('../actions/Action').Action[]; // Array of baked Actions
   continue?: boolean; // If true, continue processing other rules after match
-}
-
-export interface NagIssue {
-  type: 'rule' | 'event';
-  nagKey: string;
-  item: { rule: unknown; error: Error } | import('./calendar').EventWithCalendarId;
-}
-
-export interface AllIssuesAnalysis {
-  /* TODO:
-  Can I check what you mean by each of these properties?
-  Is `needsEmail` exactly equal to `issuesToNag.length > 0`? (if so, do we need this property?)
-  Is `issuesSkipped` a list of Notifiables with a last nagged property less than `NAG_INTERVAL_MS` ago? (Determined after processing the IO to work that out?)
-  Why is this interface still using the old "Issues" terminology, instead of the new "Notifiables"?
-  */
-  needsEmail: boolean;
-  allIssues: NagIssue[];
-  issuesToNag: NagIssue[];
-  issuesSkipped: NagIssue[];
 }
 
 /**
@@ -53,6 +41,7 @@ export interface Notifiable {
 
   type: 'jsonParseError' | 'ruleValidationError' | 'eventNotification';
   id: string; // Unique identifier for nag tracking
-  message: string; // HTML message fragment for inclusion in email
+  message: string; // Short subject/summary line
+  details?: string; // Optional richer content (HTML fragment) for this message
   timestamp: Date; // When the issue was detected
 }
