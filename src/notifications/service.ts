@@ -23,25 +23,26 @@ export function processBatchedNotifications(): void {
     return;
   }
 
-  // Filter notifications that need to be sent (not recently nagged)
-  const notificationsToSend = pendingNotifications.filter(shouldSendNotification);
+  // Statement view: if ANY notification needs sending, send ALL of them
+  // so the user gets a complete picture of outstanding issues.
+  const anyNeedsSending = pendingNotifications.some(shouldSendNotification);
 
-  if (notificationsToSend.length === 0) {
+  if (!anyNeedsSending) {
     console.log(`Skipping ${pendingNotifications.length} notifications (recently sent)`);
-    pendingNotifications = []; // Clear the queue
+    pendingNotifications = [];
     return;
   }
 
-  // Send batched email
-  sendBatchedEmail(notificationsToSend);
+  // Send ALL pending notifications
+  sendBatchedEmail(pendingNotifications);
 
-  // Update nag timestamps
-  updateNagTimestamps(notificationsToSend);
+  // Update nag timestamps for ALL
+  updateNagTimestamps(pendingNotifications);
 
-  // Clear the queue
+  const count = pendingNotifications.length;
   pendingNotifications = [];
 
-  console.log(`Sent ${notificationsToSend.length} notifications in batch`);
+  console.log(`Sent ${count} notifications in batch`);
 }
 
 /**

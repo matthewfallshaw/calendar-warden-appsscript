@@ -1,11 +1,13 @@
 # Refactoring Plan
 
+!!IMPORTANT!!: Keep this file clean and focused. It is not a historical record of what we have done. As soon as something seems unlikely to be relevant to _future work_ we still need to do, remove it from this file.
+
 ## 1) Architecture at a Glance
 
 - **Rules**: Declarative conditions/matchers + (templated) notifiables + (templated) actions.
-- **Actions**: Pure transformations on events plus optional side‑effects, executed via **Jobs**.
-- **Capabilities**: Providers that encapsulate system integrations (Calendar, Gmail, etc.). Provide typed helpers, template keys, and notifiable senders.
-- **Runner**: Evaluates rules over candidate events, instantiates jobs, executes actions, and records audit logs.
+- **Actions**: Pure transformations on events plus deferred side-effects via **Jobs**.
+- **Capabilities**: Providers that encapsulate system integrations (Calendar, Gmail, etc.). Typed interface for dependency injection.
+- **Runner**: Evaluates rules over candidate events, applies actions, executes jobs via Capabilities.
 - **No hardcoded rules**: _All_ event changes and notifications are triggered by **Rules**.
 
 ### Testability as Core Design Goal
@@ -21,10 +23,11 @@
 - **Deferred IO via Jobs** (testable with mock Capabilities):
   - Calendar operations (`patch`, `insert`, `upcoming`)
   - Email sending
-  - External API calls
   - All IO isolated behind `Capabilities` interface for easy mocking
 
-- **Test-Driven Development Required**: All implementation must be test-driven. Write tests first for pure functions, then implement. This ensures correctness and prevents regressions during migration from current synchronous architecture.
+### Important: GAS is Synchronous
+
+Google Apps Script does not have an async runtime. There is no event loop. While you can write `async/await` syntax, it's just syntactic sugar over synchronous execution. **This plan uses synchronous functions throughout** to match GAS's actual execution model and avoid confusion.
 
 ---
 
@@ -50,9 +53,9 @@ export type PrimitiveMatcher = {
 
 export type Matcher = PrimitiveMatcher | { and: Matcher[] } | { or: Matcher[] } | { not: Matcher };
 
-// Side‑effect‑free evaluation
+// Side-effect-free evaluation
 export function evaluateMatcher(m: Matcher, e: EventWithCalendarId): boolean {
-  /* unchanged */
+  /* pure function */
 }
 ```
 
@@ -60,10 +63,6 @@ Notes:
 
 - **Calendar scoping** is handled at the Rule level via `calendarId: RegExp` field (see §2.2).
 - **Attendees/guest safety** is handled in Actions (see §9 Sync).
-
-#### Testing Matchers
-
-Matchers are pure functions (no IO, no side effects) - test them directly without any GAS infrastructure. Write tests first (TDD), then implement.
 
 ### 2.2 Rule Schema
 
@@ -88,62 +87,19 @@ interface RuleValidationResult {
   invalidRules: { rule: unknown; errors: ValidationError[]; index: number }[];
   parseError?: string;
 }
-
-interface ValidationError {
-  path: string;
-  message: string;
-  code: string;
-}
-
-function validateRules(rulesData: unknown): RuleValidationResult {
-  // Handle JSON parsing errors
-  if (!Array.isArray(rulesData)) {
-    return {
-      validRules: [],
-      invalidRules: [],
-      parseError: 'Rules data must be an array',
-    };
-  }
-
-  const validRules: Rule[] = [];
-  const invalidRules: { rule: unknown; errors: ValidationError[]; index: number }[] = [];
-
-  // Validate each rule individually to allow partial success
-  rulesData.forEach((ruleData, index) => {
-    const result = RuleSchema.safeParse(ruleData);
-
-    if (result.success) {
-      validRules.push(result.data);
-    } else {
-      const validationErrors = result.error.issues.map((issue) => ({
-        path: issue.path.join('.'),
-        message: issue.message,
-        code: issue.code as string,
-      }));
-
-      invalidRules.push({
-        rule: ruleData,
-        errors: validationErrors,
-        index,
-      });
-    }
-  });
-
-  return { validRules, invalidRules };
-}
 ```
 
 **Validation checks:**
 
-- **Regex compilation**: All regex patterns (calendarId, summaryRegex, descriptionRegex) must compile successfully
-- **Template validation**: Deferred to §14.1 Future Work (simple string replacement for now)
-- **Diagnostics**: Each rule emits per‑rule diagnostics. Invalid rules trigger `RuleValidationError` notifiables with detailed error messages
+- **Regex compilation**: All regex patterns must compile successfully
+- **Template validation**: Deferred to §14 Future Work (simple string replacement for now)
+- **Diagnostics**: Invalid rules trigger `ruleValidationError` notifiables with detailed error messages
 
 ---
 
 ## 3) Template System (Simple Implementation)
 
-For now, templates use simple string replacement with `{{placeholder}}` syntax. Advanced template features are deferred to §14 Future Work.
+For now, templates use simple string replacement with `{{placeholder}}` syntax.
 
 **Current Implementation:**
 
@@ -192,8 +148,7 @@ export type ActionResult = {
 
 export type Job = {
   label: string; // Action type for logging
-  maxRetries?: number; // Optional retry count
-  run: (caps: Capabilities) => Promise<void>;
+  run: (caps: Capabilities) => void; // Synchronous - GAS has no async runtime
 };
 ```
 
@@ -205,7 +160,7 @@ export const makeFreeSchema = z.literal(ACTION_TYPE.makeFree).transform((): Acti
     const updatedEvent = { ...event, transparency: TRANSPARENCY.transparent };
     return {
       updatedEvent,
-      jobs: [], // No async operations needed
+      jobs: [], // No IO needed
     };
   };
 });
@@ -226,7 +181,6 @@ export const syncSchema = z
         updatedEvent: sourceEvent, // sync doesn't mutate source
         jobs: cfg.targetCalendarIds.map((targetCalId) => ({
           label: ACTION_TYPE.sync,
-          maxRetries: 2,
           run: (caps) => runSyncJob(caps, sourceEvent, targetCalId, cfg),
         })),
       };
@@ -234,20 +188,12 @@ export const syncSchema = z
   });
 ```
 
-#### Testing Actions
-
-Actions are pure transforms that return `ActionResult` synchronously. Test the transform logic (event changes, job generation) without any GAS infrastructure. Jobs containing IO are tested separately with mock Capabilities.
-
 ### 4.2 Runner
 
 The Runner processes matched rules, applies actions, and executes jobs:
 
 ```ts
-export async function processEvent(
-  event: EventWithCalendarId,
-  rules: Rule[],
-  caps: Capabilities
-): Promise<void> {
+export function processEvent(event: EventWithCalendarId, rules: Rule[], caps: Capabilities): void {
   for (const rule of rules) {
     if (!matchesRule(event, rule)) continue;
 
@@ -259,7 +205,7 @@ export async function processEvent(
       // Execute jobs (IO operations)
       for (const job of result.jobs) {
         try {
-          await job.run(caps);
+          job.run(caps);
         } catch (e) {
           console.error(`Job ${job.label} failed:`, e);
         }
@@ -271,22 +217,12 @@ export async function processEvent(
 }
 ```
 
-#### Testing Runner
-
-The Runner uses `Capabilities` for all IO - test with mock Capabilities implementation. No GAS environment needed.
-
 ### 4.3 Registry Pattern & Type Auto-Generation
 
 All action types are auto-generated from the registry to maintain type safety and enforce P4 (Clean Actions policy).
 
 ```ts
 // src/actions/registry.ts
-import { makeFreeSchema } from './make-free';
-import { makeBusySchema } from './make-busy';
-import { removeAlertsSchema } from './remove-alerts';
-import { notifySchema } from './notify';
-import { syncSchema } from './sync';
-
 export const ACTION_REGISTRY = {
   makeFree: makeFreeSchema,
   makeBusy: makeBusySchema,
@@ -309,7 +245,7 @@ export const ActionSchema = z.union(Object.values(ACTION_REGISTRY));
 
 **Benefits:**
 
-- Adding a new action requires changes to only two files: the action definition (`src/actions/new-action.ts`) and registry import/entry (`src/actions/registry.ts`)
+- Adding a new action requires changes to only two files: the action definition and registry import/entry
 - `ActionType`, `ACTION_TYPE`, and `ActionSchema` are automatically derived from the registry
 - Type safety ensures all actions return `Action` functions
 - No scattered updates across multiple files (P4 compliance)
@@ -392,10 +328,10 @@ function updateDescriptionLogBlock(description: string, logLine: string): string
 ```ts
 // ✅ CORRECT
 const eventWithLog = addEventLog(event, 'synced from calendar X');
-await caps.calendar.patch(eventWithLog);
+caps.calendar.patch(eventWithLog);
 
 // ❌ WRONG - logs added after IO
-const patched = await caps.calendar.patch(event);
+const patched = caps.calendar.patch(event);
 addEventLog(patched, 'synced from calendar X'); // Too late!
 ```
 
@@ -445,7 +381,7 @@ The nags system is responsible for:
 
 ### 6.1 Nag Interval & Statement View
 
-**Correct behavior (per original design):**
+**Correct behavior:**
 
 (a) **Email trigger**: Send an email if at least ONE notifiable should be notified (is new OR hasn't been notified for NAG_INTERVAL_MS)
 (b) **Email contents**: When email is sent, include ALL notifiables (provides complete "statement" of outstanding issues)
@@ -453,38 +389,11 @@ The nags system is responsible for:
 
 This ensures users get a complete picture of all outstanding issues whenever any issue needs attention.
 
-**Current implementation bug:**
-
-`src/notifications/service.ts` incorrectly filters notifiables and only sends those past their interval:
-```ts
-const notificationsToSend = pendingNotifications.filter(shouldSendNotification);
-sendBatchedEmail(notificationsToSend); // BUG: Should send ALL, not just filtered
-```
-
-**Fix required (Phase 1.75):**
-
-```ts
-// Check if ANY notifiable needs sending (trigger decision)
-const needsSending = pendingNotifications.some(shouldSendNotification);
-
-if (!needsSending) {
-  return; // No email needed
-}
-
-// Send ALL notifiables (statement view)
-sendBatchedEmail(pendingNotifications);
-
-// Update timestamps for ALL sent
-updateNagTimestamps(pendingNotifications);
-```
-
-**Cleanup mechanism:**
-
-`clearOldNagTimestamps()` (triggered daily) removes timestamps older than NAG_CLEANUP_INTERVAL_MS (48 hours - 2x the nag interval). This prevents unbounded growth of ScriptProperties.
-
 ---
 
 ## 7) Recurring Events
+
+**Note:** This section documents the intended design for recurring event sync. Implementation is deferred to future work.
 
 **Glossary (Google terminology)**
 
@@ -526,12 +435,11 @@ const EmailActionMap: Record<string, ActionKind> = {
 
 **Flow**
 
-1. For each configured label, fetch threads; for each message, parse `data-calendar-id` and `data-event-id` from the HTML body. (Existing code)
+1. For each configured label, fetch threads; for each message, parse `data-calendar-id` and `data-event-id` from the HTML body.
 2. Build an `ActionSpec` from the label via `EmailActionMap`.
 3. Execute via the Runner (so §5 logging and §6 notifications apply uniformly).
-4. On success, swap the processing label to a corresponding **done** label (e.g., `…/made-free`, `…/made-busy`). (Existing code)
-
-**Errors & Safety**
+4. On success, swap the processing label to a corresponding **done** label.
+   **Errors & Safety**
 
 - On parse failure or missing events, trigger `Notifiable` (include label and message subject).
 - If the action is already applied, log a no‑op and still move the thread to the **done** label.
@@ -626,7 +534,7 @@ Using [Gmail Action Requests](https://developers.google.com/workspace/gmail/mark
 
 ## 9) Sync Action
 
-The **sync** action demonstrates loop prevention, create/update/noop paths, correct logging flow (P1), multiple target calendars, and P5 compliance.
+The **sync** action demonstrates loop prevention, create/update/noop paths, correct logging flow (P1), and multiple target calendars.
 
 ### 9.1 Guest & Invitation Safety
 
@@ -686,6 +594,7 @@ export const syncSchema = z
 ```ts
 /**
  * Execute a sync for one source event to one target calendar.
+ * Note: Synchronous - GAS has no async runtime.
  *
  * Steps:
  * 1) Loop prevention: skip if source was created by sync
@@ -694,15 +603,15 @@ export const syncSchema = z
  * 4) Add logs BEFORE IO
  * 5) Create or update via IO
  */
-async function runSyncJob(
+function runSyncJob(
   caps: Capabilities,
   source: EventWithCalendarId,
   targetCalId: string,
   cfg: SyncConfig
-): Promise<void> {
+): void {
   // 1. Loop prevention
   if (source.extendedProperties?.private?.[SYNC_SOURCE_EVENT_ID]) {
-    await caps.log({
+    caps.log({
       level: LOG_LEVEL.info,
       code: 'sync_skip_loop',
       human: `Skip sync for ${source.id}; already a sync child.`,
@@ -712,7 +621,7 @@ async function runSyncJob(
 
   try {
     // 2. Find existing
-    const existing = await findExistingSyncedEvent(caps, source, targetCalId);
+    const existing = findExistingSyncedEvent(caps, source, targetCalId);
 
     // 3. Build target event (no logs yet)
     const targetEvent = buildSyncedEventFromSource(source, targetCalId, cfg);
@@ -724,7 +633,7 @@ async function runSyncJob(
 
       if (!hasEventChanges(existing, targetEvent)) {
         // NOOP - no changes needed
-        await caps.log({
+        caps.log({
           level: LOG_LEVEL.info,
           code: 'sync_noop',
           human: `No changes for ${existing.id} in ${targetCalId}`,
@@ -737,8 +646,8 @@ async function runSyncJob(
       const eventWithLog = addEventLog(targetEvent, logMsg);
 
       // Now do IO
-      await caps.calendar.patch(eventWithLog);
-      await caps.log({
+      caps.calendar.patch(eventWithLog);
+      caps.log({
         level: LOG_LEVEL.info,
         code: 'sync_updated',
         human: `Updated ${existing.id} in ${targetCalId}`,
@@ -752,15 +661,15 @@ async function runSyncJob(
       const eventWithLog = addEventLog(targetEvent, logMsg);
 
       // Now do IO
-      await caps.calendar.insert(eventWithLog, targetCalId);
-      await caps.log({
+      caps.calendar.insert(eventWithLog, targetCalId);
+      caps.log({
         level: LOG_LEVEL.info,
         code: 'sync_created',
         human: `Created event in ${targetCalId}`,
       });
     }
   } catch (err) {
-    await caps.log({
+    caps.log({
       level: LOG_LEVEL.error,
       code: 'sync_failed',
       human: `Failed to sync ${source.id} → ${targetCalId}`,
@@ -776,19 +685,19 @@ async function runSyncJob(
 /**
  * Find existing sync'd event in target calendar
  */
-async function findExistingSyncedEvent(
+function findExistingSyncedEvent(
   caps: Capabilities,
   source: EventWithCalendarId,
   targetCalId: string
-): Promise<EventWithCalendarId | null> {
+): EventWithCalendarId | null {
   try {
-    const events = await caps.calendar.upcoming(targetCalId);
+    const events = caps.calendar.upcoming(targetCalId);
     return (
       events.find((e) => e.extendedProperties?.private?.[SYNC_SOURCE_EVENT_ID] === source.id) ??
       null
     );
   } catch (err) {
-    await caps.log({
+    caps.log({
       level: LOG_LEVEL.warn,
       code: 'sync_lookup_failed',
       human: `Lookup failed in ${targetCalId}`,
@@ -930,19 +839,18 @@ export type ActionResult = {
 
 export type Job = {
   label: string;
-  maxRetries?: number;
-  run: (caps: Capabilities) => Promise<void>;
+  run: (caps: Capabilities) => void; // Synchronous
 };
 
-// Capabilities interface (minimal facade for Actions)
+// Capabilities interface (minimal facade for IO)
 export interface Capabilities {
   calendar: {
-    upcoming(calendarId: string): Promise<EventWithCalendarId[]>;
-    patch(event: EventWithCalendarId): Promise<EventWithCalendarId>;
-    insert(event: EventWithCalendarId, calendarId: string): Promise<EventWithCalendarId>;
+    upcoming(calendarId: string): EventWithCalendarId[];
+    patch(event: EventWithCalendarId): EventWithCalendarId;
+    insert(event: EventWithCalendarId, calendarId: string): EventWithCalendarId;
     nameOf(calendarId: string): string;
   };
-  log(entry: LogEntry): Promise<void>;
+  log(entry: LogEntry): void;
 }
 
 export type LogEntry = {
@@ -955,13 +863,13 @@ export type LogEntry = {
 export type LogLevel = (typeof LOG_LEVEL)[keyof typeof LOG_LEVEL];
 ```
 
-### 10.2 Example GAS Implementation
+### 10.2 GAS Implementation
 
 ```ts
-// Example Capabilities implementation for Google Apps Script
+// Capabilities implementation for Google Apps Script
 const gasCapabilities: Capabilities = {
   calendar: {
-    upcoming: async (calId) => {
+    upcoming: (calId) => {
       const events = Calendar.Events.list(calId, {
         timeMin: new Date().toISOString(),
         maxResults: 50,
@@ -970,7 +878,7 @@ const gasCapabilities: Capabilities = {
       return events.items?.map((e) => ({ ...e, calendarId: calId })) || [];
     },
 
-    patch: async (event) => {
+    patch: (event) => {
       const patched = Calendar.Events.patch(
         event,
         event.calendarId,
@@ -980,12 +888,8 @@ const gasCapabilities: Capabilities = {
       return { ...patched, calendarId: event.calendarId };
     },
 
-    insert: async (event, calId) => {
-      const created = Calendar.Events.insert(
-        event,
-        calId,
-        { sendUpdates: 'none' } // Guest safety
-      );
+    insert: (event, calId) => {
+      const created = Calendar.Events.insert(event, calId, { sendUpdates: 'none' });
       return { ...created, calendarId: calId };
     },
 
@@ -998,7 +902,7 @@ const gasCapabilities: Capabilities = {
     },
   },
 
-  log: async (entry) => {
+  log: (entry) => {
     console.log(`[${entry.level}] ${entry.code}: ${entry.human}`);
     if (entry.meta) {
       console.log('  meta:', entry.meta);
@@ -1009,109 +913,24 @@ const gasCapabilities: Capabilities = {
 
 ---
 
-## 11) Policies
-
-**P1. Dual logging required**
-Every event mutation (including sync creates) must update both that event's (a) `calendarWarden.log` extended property; and (b) description log block. _(Suggested: regenerate description log block on each change to the extended property.)_
-
-**P2. Errors must surface as notifications**
-Any runtime failure must trigger a `Notifiable` that is sent to the user via our nags system. (Obviously not possible for errors that break the notification system.)
-
-**P3. Notifications must identify the sender**
-Every notification must include a signature block identifying CalendarWarden and linking to the GAS project page.
-
-**P4. Clean Actions**
-Implementing new Actions should require changes to only the new Action definition in src/actions/, and registering that action in src/actions/registry.ts. All other code locations should _build_ what they need from `ACTION_REGISTRY`, instead of requiring future developers to find other locations they need to register their new action.
-
-**P5. No magic strings**
-
-Use constants/enums for all string literals that appear in type definitions or comparisons.
-
-Bad:
-
-```ts
-// Magic string in comparison
-if (action.kind === 'removeAlerts') { ... }
-
-// Magic strings in code
-await caps.log({
-  level: 'info',
-  code: 'sync_created',
-  ...
-});
-```
-
-Good:
-
-```ts
-// Define constants
-export const ACTION_TYPE = {
-  makeFree: 'makeFree',
-  makeBusy: 'makeBusy',
-  removeAlerts: 'removeAlerts',
-  notify: 'notify',
-  sync: 'sync',
-} as const;
-
-export const LOG_LEVEL = {
-  info: 'info',
-  warn: 'warn',
-  error: 'error',
-} as const;
-
-// Use constants
-if (action.kind === ACTION_TYPE.removeAlerts) { ... }
-
-await caps.log({
-  level: LOG_LEVEL.info,
-  code: 'sync_created',
-  ...
-});
-```
-
-**P6. Test-Driven Development Required**
-
-All implementation must follow TDD practices:
-
-- Write tests FIRST for all pure functions (matchers, actions, templates, etc.)
-- Test job logic with mock Capabilities before implementation
-- Achieve 100% coverage for pure functions
-- Keep integration tests minimal (GAS IO testing is painful)
-
-**Rationale**: Testing IO in Google Apps Script is slow, brittle, and quota-limited. The architecture enables fast, reliable testing by separating pure logic from IO. TDD ensures correctness and prevents regressions during migration from the current synchronous architecture.
-
-**P7. Replace, then prune**
-
-Don't delete something because you intend to replace it. Replace it, then delete.
-Don't delete something because you intend to talk to me about it. Talk to me, then delete.
-
----
-
-## 12) Testing Strategy & TDD Approach
-
-### Why TDD for Migration
-
-**Testing IO in Google Apps Script is Not Fun.** GAS tests are slow, require authentication, hit quotas, and are brittle. The architecture solves this by separating pure logic from IO, enabling comprehensive testing without GAS infrastructure.
+## 11) Testing Strategy
 
 ### Testing Layers
 
 **1. Pure Functions (Fast, No Mocks)**
 
-- Matcher evaluation: `evaluateMatcher(matcher, event) => boolean`
-- Action transforms: `action(event) => ActionResult`
-- Template processing: `processTemplate(template, context) => string`
-- Log building: `addEventLog(event, message) => event`
-- Schema validation and parsing
-
-**100% test coverage required for pure functions before implementation.**
+- Matcher evaluation
+- Action transforms (event → ActionResult)
+- Template processing
+- Log building
+- Schema validation
 
 **2. Job Logic (Mock Capabilities)**
 
 - Sync jobs (create/update/noop/loop prevention)
 - Notification jobs
-- Any IO-heavy logic
 
-Test with mock `Capabilities` interface - no real Calendar API calls. Verify all paths including error handling.
+Test with mock `Capabilities` interface. Verify all paths including error handling.
 
 **3. Integration Tests (Minimal)**
 
@@ -1119,41 +938,11 @@ Test with mock `Capabilities` interface - no real Calendar API calls. Verify all
 - Capabilities implementation wiring
 - Only test that components connect correctly - business logic tested in layers 1 & 2
 
-**Keep integration tests minimal** - they're slow and painful to maintain.
-
-### TDD Workflow
-
-1. **Write tests first** for pure functions and transformations
-2. **Watch them fail** (red)
-3. **Implement** to make tests pass (green)
-4. **Refactor** with confidence (tests protect you)
-5. **Repeat** for each component
-
-### Test Coverage Requirements
-
-- **Pure functions**: 100% coverage, tested before implementation
-- **Jobs with mock Capabilities**: All paths (success, failure, idempotent)
-- **Integration**: Minimal - just wiring verification
-
-### Benefits of Testing Approach
-
-- **Fast**: Pure function tests run in milliseconds
-- **Reliable**: No quota limits, network issues, or authentication failures
-- **Local**: Develop and test without deploying to GAS
-- **Debuggable**: Standard Node.js debugging tools work
-- **CI-friendly**: Run full test suite on every commit
-
-**Implementation detail**: Keep acceptance tests and broader test suites in `/docs/testing.md`.
+Keep integration tests minimal - they're slow and painful to maintain.
 
 ---
 
-## 13) Developer Notes & GAS Constraints
-
-Implementation detail. Move GAS‑specific tips (CacheService, retries, quotas) to `/docs/gas-notes.md`.
-
----
-
-## 14) Future Work
+## 13) Future Work
 
 ### 14.1 Advanced Template System
 
@@ -1311,476 +1100,70 @@ Current sync implementation handles basic recurring events. Future enhancements:
 
 ---
 
-## 15) Implementation Status
+## 14) Implementation Status
 
-### Current Architecture (As of Verification)
+### What Exists
 
-**What Exists Today:**
+- Modular `src/` structure with types, config, utils, rules, actions, calendar, email, notifications, web
+- ActionSpec Registry with auto-generated types (`src/actions/registry.ts`)
+- Recursive Matcher with and/or/not support (`src/rules/recursive-matcher.ts`)
+- Actions: makeFree, makeBusy, removeAlerts, notify, sync — all Zod-schema-based
+- Notification service with statement-view nag behavior
+- Template system with escaped newline support
+- 127 tests passing, `npm run check` green
 
-✅ **ActionSpec Registry System**
+### What's Missing
 
-- Location: `src/actions/registry.ts`
-- Auto-generated types: `ActionType`, `ACTION_TYPE`, `ActionSchema`
-- All action schemas properly registered (makeFree, makeBusy, removeAlerts, notify, sync)
-- Complies with P4 (Clean Actions) and P5 (No magic strings)
-
-✅ **Recursive Matcher System**
-
-- Location: `src/types/rules.ts`, `src/rules/recursive-matcher.ts`
-- Types: `PrimitiveMatcher`, `RecursiveMatcher` with and/or/not support
-- Function: `evaluateRecursiveMatcher()` correctly handles boolean logic
-
-✅ **Basic Actions**
-
-- makeFree, makeBusy, removeAlerts all implemented
-- Use Zod schemas transforming config → Action
-
-✅ **Advanced Actions**
-
-- Notify action: `src/actions/notify.ts` with template support
-- Sync action: `src/actions/sync.ts` with Extended Properties tracking and loop prevention
-
-✅ **Notification Service**
-
-- Location: `src/notifications/service.ts`
-- Batching, nag interval tracking, email grouping by type
-- Integration with `addNotification()`
-
-**Current Architecture is SYNCHRONOUS:**
-
-- Uses `applyAction(event, action) => Report` pattern
-- Actions have `transform()` returning modified event
-- Optional `sideEffect()` runs immediately (synchronous)
-- No Job abstraction - IO happens inline
-
-### Target Architecture
-
-**What is Required:**
-
-🔄 **Async Action Pattern**
-
-- Actions return `ActionResult` with `updatedEvent` + `jobs[]`
-- Jobs defer IO: `{ label, maxRetries?, run: (caps) => Promise<void> }`
-- Runner executes jobs asynchronously with error handling
-
-🔄 **Capabilities Interface**
-
-- Facade for all IO: Calendar API, logging, notifications
-- Enables testing with mock implementations
-- No direct GAS API calls in business logic
-
-🔄 **Runner Pattern**
-
-- `processEvent(event, rules, caps)` orchestrates flow
-- Applies actions (pure transforms)
-- Executes jobs (async IO)
-- Handles continue/stop logic
-
-### Critical Bugs Found
-
-✅ **Rule Validation Notifiables Not Sent** (Policy P2 Violation) - FIXED
-
-- Location: `src/calendar/processor.ts:22`
-- Status: Fixed - notifiables are now sent to users
-- Fix date: 2025-11-05
-
-✅ **Sync Action Logging Violations** (Policy P1 Violation) - FIXED
-
-- Location: `src/actions/sync.ts:139-143, 157-159`
-- Status: Fixed - logs now added BEFORE all IO operations
-- Fix date: 2025-11-05
-- Tests: Added comprehensive sync action tests (7 new tests)
-
-### Other Issues Found
-
-✅ **Deep Equality Check Using JSON.stringify** - FIXED
-
-- Location: `src/actions/sync.ts:248`
-- Status: Fixed - now uses `fast-deep-equal` library
-- Fix date: 2025-11-05
-- Note: Reviewed all JSON.stringify usages in codebase - all others are legitimate (serialization/display)
-
-✅ **Confusing Variable Naming** - FIXED
-
-- Location: `src/calendar/processor.ts:27`
-- Status: Fixed - renamed `processedEvent` to `currentEvent`
-- Fix date: 2025-11-05
-
-### Test Status
-
-**Actual Test Results (as of 2025-11-05):**
-
-- ✅ 73 passing tests (all passing!)
-- Test files: 7 passed (added test/actions/sync.test.ts)
-- Added test helpers: `test/helpers/factories.ts`, `test/helpers/mocks.ts`
-- Current tests use real GAS APIs (slow, brittle) - needs Phase 2 refactoring
-
-**Test Requirements:**
-
-- Pure function tests (fast, no mocks)
-- Job tests with mock Capabilities
-- Minimal integration tests
-- TDD workflow for all new code
-
-### Migration Complexity
-
-**Medium Effort - Not a Rewrite:**
-
-- Core abstractions (ActionSpec registry, matchers, actions) exist and work well
-- Need to refactor from synchronous `applyAction()` to async Jobs/Runner pattern
-- Need to introduce Capabilities interface for IO abstraction
-- Need to write tests FIRST for new patterns (TDD)
+- **Capabilities Interface** — IO is called directly, not via injected interface
+- **Job Abstraction** — Actions use `transform()` + `sideEffect()` pattern, not Jobs
+- **Runner Pattern** — No centralized `processEvent()` function
 
 ---
 
-## 16) Migration Path from Current Implementation
+## 15) Migration Path
 
-### Overview
+### Phase 1: Stabilize & Test Existing Code ⬅️ START HERE
 
-The current implementation uses a **synchronous action model** where actions directly mutate events and perform IO. The target uses an **async job model** where actions return pure transforms plus deferred IO jobs. This migration can be done incrementally without a big-bang rewrite.
+Before introducing the new architecture, ensure existing code is well-tested and bugs are fixed.
 
-### Phase 1: Fix Critical Bug (Immediate) - ✅ COMPLETED
+#### Phase 1.3: Align Notifiable Type with Plan
 
-**Goal:** Fix rule validation notifiables not being sent
+**Goal:** Update Notifiable type to use `kind` field and constants (P5 compliance)
 
-**Status:** COMPLETED 2025-11-05
+**Current state:**
 
-**Tasks:**
-
-1. ✅ In `src/calendar/processor.ts`, after line 19 - added notifiable sending
-2. ✅ Tests passing (66/66)
-3. ✅ All test suite passing
-
-### Phase 1.5: Fix P1 Logging Violations (Immediate) - ✅ COMPLETED
-
-**Goal:** Fix sync action logging to comply with Policy P1
-
-**Status:** COMPLETED 2025-11-05
-
-**Tasks:**
-
-1. ✅ Write failing tests first (TDD approach)
-   - Created `test/actions/sync.test.ts` with 7 comprehensive tests
-   - Tests verify P1 policy: logs added before IO operations
-   - Created reusable test helpers in `test/helpers/`
-
-2. ✅ Fix `updateSyncedEvent()` in `src/actions/sync.ts:139-143`
-   - Moved `addEventLog()` call BEFORE `patchCalendarEvent()`
-   - Logs now persist correctly
-
-3. ✅ Fix `createSyncedEvent()` in `src/actions/sync.ts:157-159`
-   - Moved `addEventLog()` call BEFORE `Calendar.Events.insert()`
-   - Logs now persist correctly
-
-4. ✅ Replace `JSON.stringify()` comparison with `fast-deep-equal` (line 248)
-   - Now uses `isEqual()` from `fast-deep-equal` library
-   - Reviewed all codebase JSON.stringify usages - all others legitimate
-
-5. ✅ Fix confusing variable naming in `src/calendar/processor.ts:27`
-   - Renamed `processedEvent` → `currentEvent`
-
-6. ✅ Run full test suite to verify fixes
-   - All 73 tests passing
-   - Lint, format, type-check all pass
-
-### Phase 1.75: Test Architecture & Coverage (Pre-Phase 2) - 🔄 IN PROGRESS
-
-**Goal:** Establish clean test patterns and cover untested code we're keeping before introducing Capabilities interface
-
-**Status:** IN PROGRESS 2025-11-05
-
-**Why This Phase:** Testing pure business logic now (with current GAS mock patterns) prevents rework later. Once we have good test coverage, migrating to Capabilities-based mocking will be straightforward. Testing untested code after changing the architecture would be wasteful.
-
-#### Part A: Fix Test Architecture Anti-Patterns
-
-These fixes establish patterns all future tests will follow.
-
-**A1. Refactor web/handlers.test.ts (currently over-mocked)**
-
-Current problems:
-- Mocks 8 different modules
-- Tests implementation (which functions called) not behavior (actual responses)
-- Brittle - breaks when refactoring internals
-
-Fix approach:
-- Mock only IO boundary (Calendar API, PropertiesService)
-- Let validation, action creation, and processing run for real
-- Test actual HTML response content and error messages
-- Remove `expect(functionName).toHaveBeenCalledWith(...)` assertions
-
-**A2. Improve processor.test.ts coverage**
-
-Current problems:
-- Only 4 test cases for core module
-- Missing: rule `continue` behavior, multiple rules, error paths
-
-Fix approach:
-- Add tests for rule `continue` flag (stop vs keep processing)
-- Test multiple rules applying to same event
-- Test rule evaluation order
-- Mock only Calendar API
-
-**A3. Consolidate duplicate mock setup**
-
-Current problem:
-- `test/actions/sync.test.ts` duplicates 20 lines of mock code that exists in `test/helpers/mocks.ts`
-
-Fix approach:
-- Update sync.test.ts to use `mockActionUtils()` from helpers
-- Document helper usage patterns in test/helpers/README.md (create)
-
-#### Part B: Align Type Definitions with Plan
-
-**B1. Fix Notifiable type definition (P5 compliance)**
-
-Current state (src/types/rules.ts:28):
 ```ts
-export interface Notifiable {
-  type: 'jsonParseError' | 'ruleValidationError' | 'eventNotification'; // Wrong field name
-  id: string;
-  message: string;
-  details?: string;
-  // Missing: timestamp field
+interface Notifiable {
+  type: 'jsonParseError' | 'ruleValidationError' | 'eventNotification';
+  // ...
 }
 ```
 
-Target state (per §6):
+**Target state:**
+
 ```ts
-// Add constants (P5 compliance)
 export const NOTIFIABLE_KIND = {
   jsonParseError: 'jsonParseError',
   ruleValidationError: 'ruleValidationError',
   eventNotification: 'eventNotification',
 } as const;
 
-export type NotifiableKind = (typeof NOTIFIABLE_KIND)[keyof typeof NOTIFIABLE_KIND];
-
-export interface Notifiable {
+interface Notifiable {
   kind: NotifiableKind; // Renamed from 'type'
-  id: string;
-  message: string;
-  details?: string;
-  timestamp: Date; // Added
+  // ...
 }
 ```
 
-Updates required:
-- src/types/rules.ts: Add constants, rename field, add timestamp
-- src/notifications/service.ts: Use `kind` instead of `type`
-- src/rules/schema.ts: Use NOTIFIABLE_KIND constants when creating notifiables
-- Update all code creating Notifiables to include timestamp
+**Tasks:**
 
-#### Part C: Test Untested Pure Functions
+1. Add `NOTIFIABLE_KIND` constants to `src/types/rules.ts`
+2. Rename `type` → `kind` in Notifiable interface
+3. Update all code creating Notifiables to use new field name
+4. Update tests
 
-These are pure business logic with ZERO test coverage. Must be tested before Phase 2.
+**Success criteria:** No magic strings for notifiable kinds
 
-**C1. Test recursive matcher (CRITICAL - 0% coverage)**
-
-File: Create `test/rules/recursive-matcher.test.ts`
-
-Test cases required:
-- Primitive matchers: summaryRegex, descriptionRegex, transparency
-- AND logic: all conditions must match
-- OR logic: any condition matches
-- NOT logic: inverts result
-- Complex nesting: AND inside OR, NOT inside AND, etc.
-- Edge cases: empty matchers, null/undefined fields
-
-Estimated: 15-20 test cases
-
-**C2. Test template processing (HIGH PRIORITY - 0% coverage)**
-
-File: Create `test/utils/templates.test.ts`
-
-Current implementation (`src/utils/templates.ts`):
-```ts
-export function processTemplate(template: string, context: Record<string, string>): string {
-  const regex = /\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g;
-  return template.replace(regex, (match, key) => {
-    return context.hasOwnProperty(key) ? context[key] : match;
-  });
-}
-```
-
-Missing feature (per §3): Escaped newline support `\\n` → `\n`
-
-Test cases required:
-- Variable substitution: `{{event.summary}}` → actual value
-- Nested keys: `{{calendar.source.name}}` → actual value
-- Missing keys: `{{unknown.key}}` → unchanged placeholder
-- Empty context values: `{{event.summary}}` with empty string
-- Multiple substitutions in one template
-- **NEW**: Escaped newlines: `First line\\nSecond line` → actual newline
-- Malformed templates: `{{unclosed`, `no-braces`
-
-Implementation task:
-- Add newline conversion to processTemplate: `result.replace(/\\n/g, '\n')`
-
-**C3. Improve getCalendarName() implementation (REQUIRED)**
-
-Current stub (`src/utils/templates.ts:15`):
-```ts
-export function getCalendarName(calendarId: string): string {
-  // For now, just return the calendar ID
-  // In the future, this could lookup actual calendar names
-  return calendarId;
-}
-```
-
-Target implementation:
-```ts
-export function getCalendarName(calendarId: string): string {
-  try {
-    const calendar = Calendar.CalendarList.get(calendarId);
-    return calendar.summary || calendarId;
-  } catch (error) {
-    console.warn(`Could not fetch calendar name for ${calendarId}:`, error);
-    return calendarId; // Fallback to ID on error
-  }
-}
-```
-
-Test cases required:
-- Successful lookup returns calendar name
-- Failed lookup returns calendar ID
-- Caching behavior (if implemented)
-
-Note: This function performs IO, so tests will need to mock Calendar.CalendarList.get
-
-**C4. Test and fix notification service (CRITICAL - 0% coverage + bug)**
-
-File: Create `test/notifications/service.test.ts`
-
-Current implementation (`src/notifications/service.ts`) has a bug (see §6.1):
-- Currently: filters notifiables and sends only those past interval
-- Correct: send ALL notifiables if ANY needs sending (statement view)
-
-Test cases required (write FIRST per TDD):
-- `addNotification()`: adds to pending queue
-- `processBatchedNotifications()`: triggers email when ANY notifiable needs sending
-- **Statement view**: when triggered, sends ALL notifiables (not just filtered ones)
-- **Timestamp updates**: updates timestamps for ALL sent notifiables
-- Nag interval: no email if all notifiables were sent recently
-- Nag interval: email sent when at least one notifiable is past interval
-- Grouping: multiple notification kinds grouped correctly in email
-- Empty queue: no email sent
-- Email formatting: CalendarWarden signature added (P3 compliance)
-- Error handling: email send failure doesn't break system
-
-Fix implementation:
-```ts
-// BEFORE (incorrect):
-const notificationsToSend = pendingNotifications.filter(shouldSendNotification);
-if (notificationsToSend.length === 0) return;
-sendBatchedEmail(notificationsToSend);
-updateNagTimestamps(notificationsToSend);
-
-// AFTER (correct):
-const needsSending = pendingNotifications.some(shouldSendNotification);
-if (!needsSending) return;
-sendBatchedEmail(pendingNotifications); // ALL notifiables
-updateNagTimestamps(pendingNotifications); // ALL timestamps
-```
-
-Note: Will need to mock PropertiesService, sendEmail
-
-Estimated: 12-15 test cases
-
-**C5. Test notification cleanup (coverage needed)**
-
-File: Add tests to `test/notifications/service.test.ts` or create `test/notifications/cleanup.test.ts`
-
-Current implementation (`src/notifications/cleanup.ts:clearOldNagTimestamps()`):
-- Removes nag timestamps older than NAG_CLEANUP_INTERVAL_MS
-- Prevents unbounded growth of ScriptProperties
-
-Test cases required:
-- Deletes timestamps older than cleanup interval
-- Keeps timestamps newer than cleanup interval
-- Only touches properties with NAG_PROPERTY_PREFIX (`nag-`)
-- Handles empty properties
-- Handles properties with non-numeric values
-
-Note: Will need to mock PropertiesService
-
-Estimated: 5-6 test cases
-
-#### Part D: Expand Test Infrastructure
-
-**D1. Expand test factories (test/helpers/factories.ts)**
-
-Add missing factories for untested code:
-```ts
-export function createMockRule(overrides?: Partial<Rule>): Rule;
-export function createMockMatcher(overrides?: Partial<RecursiveMatcher>): RecursiveMatcher;
-export function createTemplateContext(overrides?: Record<string, string>): Record<string, string>;
-export function createNotifiable(overrides?: Partial<Notifiable>): Notifiable;
-```
-
-**D2. Create mock Capabilities structure (future-proofing)**
-
-File: Create `test/helpers/capabilities.ts`
-
-Even though Capabilities interface doesn't exist yet, create the mock structure now:
-```ts
-// Mock structure aligned with Phase 2 Capabilities interface (§10.1)
-export function createMockCapabilities(overrides?: Partial<Capabilities>) {
-  return {
-    calendar: {
-      upcoming: vi.fn().mockResolvedValue([]),
-      patch: vi.fn((event) => Promise.resolve(event)),
-      insert: vi.fn((event) => Promise.resolve({ ...event, id: 'new-id' })),
-      nameOf: vi.fn((id) => id),
-    },
-    log: vi.fn(),
-    ...overrides,
-  };
-}
-```
-
-Benefit: When Phase 2 implements Capabilities interface, test infrastructure is ready.
-
-**D3. Document test patterns**
-
-File: Create `test/helpers/README.md`
-
-Document:
-- When to use each factory
-- When to use centralized mocks vs inline mocks
-- Test structure standards (describe blocks, beforeEach usage)
-- Examples of good vs bad test patterns
-
-**D4. Clarify test/setup.ts TODO**
-
-Current confusing TODO:
-```ts
-/* TODO: Isn't **all of this** already done by the @types/google-apps-script package? Why are we
-doing this work? */
-```
-
-Replace with clarifying comment:
-```ts
-// Mock Google Apps Script runtime globals for testing
-// Note: @types/google-apps-script provides TYPE definitions only
-//       This file provides RUNTIME mock implementations for tests
-// After Phase 2 (Capabilities), most tests will use mock Capabilities instead
-```
-
-#### Success Criteria
-
-- ✅ All 73+ tests passing (added ~40-50 new tests)
-- ✅ Test coverage: recursive matcher 100%, templates 100%, notifications 100%, cleanup 100%
-- ✅ No duplicated mock setup across test files
-- ✅ Notifiable type aligned with plan (kind field, timestamp, constants)
-- ✅ Template system supports escaped newlines (`\\n` → actual newline)
-- ✅ getCalendarName() looks up actual calendar names via Calendar.CalendarList.get
-- ✅ **Nags statement view bug fixed**: sends ALL notifiables when ANY needs sending
-- ✅ web/handlers.test.ts tests behavior not implementation
-- ✅ processor.test.ts has comprehensive coverage (continue flag, multiple rules)
-- ✅ Test infrastructure ready for Phase 2 (mock Capabilities structure exists)
-- ✅ npm run check passes with no warnings
-
-**Result:** Solid foundation for Phase 2. All pure business logic tested, critical nags bug fixed, test patterns clean, ready for Capabilities-based testing.
+---
 
 ### Phase 2: Introduce Capabilities Interface
 
@@ -1789,70 +1172,55 @@ Replace with clarifying comment:
 **Tasks:**
 
 1. Create `src/capabilities/types.ts` with `Capabilities` interface (see §10.1)
-2. Implement `src/capabilities/gas-impl.ts` with real GAS API calls
-3. Create `src/capabilities/mock-impl.ts` for testing
-4. Update existing code to receive `caps: Capabilities` parameter
-5. Keep current synchronous flow - just wrap IO operations
+2. Create `src/capabilities/gas.ts` with GAS implementation (see §10.2)
+3. Create `test/helpers/mock-capabilities.ts` for testing
+4. Update sync action to accept `caps: Capabilities` parameter
+5. Update existing code to receive `caps` parameter
 
-**Testing:** Write tests for Capabilities implementations using TDD
+**Success criteria:** Sync action can be tested with mock Capabilities
 
-### Phase 3: Add Job Abstraction (No Breaking Changes)
+---
 
-**Goal:** Introduce Job type alongside existing side effects
+### Phase 3: Introduce Job Abstraction
 
-**Tasks:**
-
-1. Create `src/actions/types.ts` with `Job` type (see §4.1)
-2. Update `ActionResult` to include optional `jobs: Job[]` field
-3. Modify existing actions to return empty jobs arrays (backward compatible)
-4. Update `applyAction()` to execute jobs if present (fall back to side effects)
-5. Write tests for job execution with mock Capabilities
-
-**Testing:** TDD - write job execution tests first
-
-### Phase 4: Migrate Actions to Job Pattern
-
-**Goal:** Convert actions from side effects to jobs
+**Goal:** Actions return `ActionResult` with jobs instead of using `sideEffect()`
 
 **Tasks:**
 
-1. Start with simple action (e.g., makeFree) - write tests first
-2. Convert notify action to return notification job
-3. Verify sync action already uses job-like pattern
-4. Remove `sideEffect` from Action interface once all migrated
-5. Update all action tests to verify job generation
+1. Define `Job` and `ActionResult` types (see §4.1)
+2. Update simple actions (makeFree, makeBusy) to return `{ updatedEvent, jobs: [] }`
+3. Update sync action to return jobs instead of calling IO directly
+4. Update `applyAction()` to execute jobs via Capabilities
+5. Write tests for job execution
 
-**Testing:** Write tests for each action's job generation before implementation
+**Success criteria:** All actions return ActionResult with jobs
 
-### Phase 5: Implement Runner Pattern
+---
+
+### Phase 4: Implement Runner
 
 **Goal:** Centralize event processing logic
 
 **Tasks:**
 
-1. Create `src/runner/process-event.ts` with `processEvent()` (see §4.2)
-2. Write tests with mock Capabilities first (TDD)
+1. Create `src/runner/index.ts` with `processEvent()` (see §4.2)
+2. Write tests with mock Capabilities
 3. Update `checkAndFixCalendar()` to use Runner
-4. Remove old `applyAction()` function
-5. Verify all tests pass
+4. Remove old action application code
 
-**Testing:** TDD - write Runner tests with mocks first
+**Success criteria:** All event processing goes through Runner
 
-### Phase 6: Cleanup and Documentation
+---
+
+### Phase 5: Cleanup
 
 **Goal:** Remove legacy code, update docs
 
 **Tasks:**
 
-1. Remove `applyAction()` from `src/actions/utils.ts`
-2. Update `CLAUDE.md` with architecture notes
-3. Add `/docs/testing.md` with test examples and patterns
-4. Run `npm run check` - address all warnings
-5. Update this refactoring plan with "COMPLETED" status
+1. Remove deprecated functions
+2. Update CLAUDE.md with architecture notes
+3. Review and update this refactoring plan
+4. Ensure `npm run check` passes with no warnings
 
-### Risk Mitigation
-
-- **Test coverage:** Write tests FIRST (TDD) for each phase
-- **Incremental:** Each phase is deployable and backward compatible
-- **Rollback:** Keep old code until new code is tested and deployed
-- **User impact:** Phase 1 (bug fix) provides immediate user value
+**Success criteria:** Clean codebase, accurate documentation

@@ -5,15 +5,15 @@ export function assert(test: boolean, ...rest: any[]): void | Error {
   }
 }
 
-/**
- * Type assertion version of assert - narrows the type when the assertion passes
- */
-export function assertType<T>(
-  value: unknown,
-  test: (value: unknown) => value is T,
-  message?: string
-): asserts value is T {
-  if (!test(value)) {
-    throw new Error(message || `Type assertion failed`);
-  }
-}
+// /**
+//  * Type assertion version of assert - narrows the type when the assertion passes
+//  */
+// export function assertType<T>(
+//   value: unknown,
+//   test: (value: unknown) => value is T,
+//   message?: string
+// ): asserts value is T {
+//   if (!test(value)) {
+//     throw new Error(message || `Type assertion failed`);
+//   }
+// }

@@ -115,6 +115,31 @@ clasp open
 
 All tools should read their configuration from project files.
 
+## Policies
+
+**P1. Dual logging required**
+Every event mutation must update both (a) `calendarWarden.log` extended property; and (b) description log block. Logs must be added BEFORE IO operations.
+
+**P2. Errors must surface as notifications**
+Any runtime failure must trigger a `Notifiable` that is sent to the user via the nags system.
+
+**P3. Notifications must identify the sender**
+Every notification must include a signature block identifying CalendarWarden and linking to the GAS project page.
+
+**P4. Clean Actions**
+Implementing new Actions should require changes to only the action definition and registry. All other code should derive what it needs from `ACTION_REGISTRY`.
+
+**P5. No magic strings**
+Use constants/enums for all string literals that appear in type definitions or comparisons.
+bad: `level: 'info'`; good: `level: LOG_LEVEL.info`
+
+**P6. Test-Driven Development Required**
+Write tests FIRST for all pure functions. Test job logic with mock Capabilities before implementation.
+
+**P7. Replace, then prune**
+Don't delete something because you intend to replace it. Replace it, then delete.
+Don't delete something because you intend to talk to me about it. Talk to me, then delete.
+
 ## Coding Standards
 
 ### Naming Conventions

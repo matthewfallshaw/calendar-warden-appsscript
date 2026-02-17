@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ActionSchema } from '../actions/registry';
 import stringify from 'json-stable-stringify';
+import { TRANSPARENCY, type RecursiveMatcher, type Rule, type Notifiable } from '../types/rules';
 
 /**
  * Generate a deterministic hash-based ID for consistent nag tracking
@@ -61,14 +62,14 @@ const PrimitiveMatcherSchema = z.union([
 const RecursiveMatcherSchema: z.ZodType<RecursiveMatcher> = z.lazy(() =>
   z.union([
     PrimitiveMatcherSchema,
-    z.object({ and: z.array(RecursiveMatcherSchema) }),
-    z.object({ or: z.array(RecursiveMatcherSchema) }),
+    z.object({ and: z.tuple([RecursiveMatcherSchema]).rest(RecursiveMatcherSchema) }),
+    z.object({ or: z.tuple([RecursiveMatcherSchema]).rest(RecursiveMatcherSchema) }),
     z.object({ not: RecursiveMatcherSchema }),
   ])
 );
 
 // Rule schema - ActionSchema transforms ActionInvocations → Actions
-export const RuleSchema = z.object({
+const RuleSchema = z.object({
   calendarId: RegexSchema,
   name: z.string(),
   matcher: RecursiveMatcherSchema,

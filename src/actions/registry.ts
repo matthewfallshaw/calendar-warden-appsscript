@@ -28,4 +28,4 @@ export const ActionSchema = z.union(
 );
 
 // Re-export functions from utils for convenience
-export { applyAction, createSimpleAction } from './utils';
+export { applyAction } from './utils';

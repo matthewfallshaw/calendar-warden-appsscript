@@ -4,9 +4,12 @@
 export function processTemplate(template: string, context: Record<string, string>): string {
   const regex = /\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g;
 
-  return template.replace(regex, (match, key) => {
+  const result = template.replace(regex, (match, key) => {
     return context.hasOwnProperty(key) ? context[key] : match;
   });
+
+  // Convert escaped newlines to actual newlines
+  return result.replace(/\\n/g, '\n');
 }
 
 /**
