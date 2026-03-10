@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { NOTIFIABLE_KIND } from '../../src/types/rules';
 import type { Notifiable } from '../../src/types';
 
 // Mock IO boundaries
@@ -12,7 +13,7 @@ vi.mock('../../src/actions/utils', () => ({
 
 function createNotifiable(overrides: Partial<Notifiable> = {}): Notifiable {
   return {
-    type: 'eventNotification',
+    kind: NOTIFIABLE_KIND.eventNotification,
     id: `notif-${Math.random().toString(36).slice(2)}`,
     message: 'Test notification',
     timestamp: new Date(),
@@ -173,9 +174,11 @@ describe('notification service', () => {
     it('groups notifications by type with section headers', async () => {
       const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
 
-      addNotification(createNotifiable({ type: 'jsonParseError', message: 'bad json' }));
       addNotification(
-        createNotifiable({ type: 'eventNotification', message: 'event needs attention' })
+        createNotifiable({ kind: NOTIFIABLE_KIND.jsonParseError, message: 'bad json' })
+      );
+      addNotification(
+        createNotifiable({ kind: NOTIFIABLE_KIND.eventNotification, message: 'event needs attention' })
       );
       processBatchedNotifications();
 

@@ -15,7 +15,7 @@ describe('StringToRulesSchema', () => {
 
       expect(result.rules).toHaveLength(0);
       expect(result.notifiables).toHaveLength(1);
-      expect(result.notifiables[0].type).toBe('jsonParseError');
+      expect(result.notifiables[0].kind).toBe('jsonParseError');
       expect(result.notifiables[0].message).toBe('Rules configuration JSON parse error');
       expect(result.notifiables[0].details).toContain('JSON parsing error');
     });
@@ -25,7 +25,7 @@ describe('StringToRulesSchema', () => {
       
       expect(result.rules).toHaveLength(0);
       expect(result.notifiables).toHaveLength(1);
-      expect(result.notifiables[0].type).toBe('jsonParseError');
+      expect(result.notifiables[0].kind).toBe('jsonParseError');
     });
   });
 
@@ -37,7 +37,7 @@ describe('StringToRulesSchema', () => {
 
       expect(result.rules).toHaveLength(0);
       expect(result.notifiables).toHaveLength(1);
-      expect(result.notifiables[0].type).toBe('ruleValidationError');
+      expect(result.notifiables[0].kind).toBe('ruleValidationError');
       expect(result.notifiables[0].message).toBe('Rules configuration must be an array');
       expect(result.notifiables[0].details).toContain('must be an array');
     });
@@ -80,7 +80,7 @@ describe('StringToRulesSchema', () => {
 
       expect(result.rules).toHaveLength(1); // One valid rule
       expect(result.notifiables).toHaveLength(1); // One invalid rule
-      expect(result.notifiables[0].type).toBe('ruleValidationError');
+      expect(result.notifiables[0].kind).toBe('ruleValidationError');
       expect(result.notifiables[0].message).toBe('Rule 1 validation failed');
       expect(result.notifiables[0].details).toContain('Validation errors in rule 1');
     });

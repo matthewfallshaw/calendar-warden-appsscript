@@ -28,18 +28,20 @@ export interface Rule {
   continue?: boolean; // If true, continue processing other rules after match
 }
 
+// Notifiable kind constants (P5 compliance - no magic strings)
+export const NOTIFIABLE_KIND = {
+  jsonParseError: 'jsonParseError',
+  ruleValidationError: 'ruleValidationError',
+  eventNotification: 'eventNotification',
+} as const;
+
+export type NotifiableKind = (typeof NOTIFIABLE_KIND)[keyof typeof NOTIFIABLE_KIND];
+
 /**
  * Interface for notifications that can be sent through the nag system
  */
-// TODO: Does this belong to notifications, rather than rules?
 export interface Notifiable {
-  /* TODO:
-  Missing 'rules-not-array', and we're using different strings at
-  src/notifications/schema.ts:StringToRulesSchema
-  Please avoid using magic strings like this — use the type system!
-  */
-
-  type: 'jsonParseError' | 'ruleValidationError' | 'eventNotification';
+  kind: NotifiableKind;
   id: string; // Unique identifier for nag tracking
   message: string; // Short subject/summary line
   details?: string; // Optional richer content (HTML fragment) for this message

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { addNotification } from '../notifications/service';
+import { NOTIFIABLE_KIND } from '../types/rules';
 import type { EventWithCalendarId, Notifiable } from '../types';
 import { getCalendarName, processTemplate } from '../utils/templates';
 import type { Action, ActionSchemaType } from './Action';
@@ -37,7 +38,7 @@ export const notifySchema: ActionSchemaType = z
 
         // Create notification
         const notification: Notifiable = {
-          type: 'eventNotification',
+          kind: NOTIFIABLE_KIND.eventNotification,
           id: `event-${event.calendarId}-${event.id}`,
           message: `<p><strong>${subject}</strong></p>${emailBody}`,
           timestamp: new Date(),

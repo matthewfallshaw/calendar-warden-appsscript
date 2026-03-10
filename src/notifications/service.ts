@@ -1,5 +1,6 @@
 import { sendEmail } from '../email/sender';
 import { getCalendarWardenSignature } from '../actions/utils';
+import { NOTIFIABLE_KIND } from '../types/rules';
 import type { Notifiable } from '../types';
 
 const NAG_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -64,13 +65,13 @@ function shouldSendNotification(notification: Notifiable): boolean {
  * Send a single email with all notifications grouped by type
  */
 function sendBatchedEmail(notifications: Notifiable[]): void {
-  // Group notifications by type
+  // Group notifications by kind
   const groupedNotifications = notifications.reduce(
     (groups, notification) => {
-      if (!groups[notification.type]) {
-        groups[notification.type] = [];
+      if (!groups[notification.kind]) {
+        groups[notification.kind] = [];
       }
-      groups[notification.type].push(notification);
+      groups[notification.kind].push(notification);
       return groups;
     },
     {} as Record<string, Notifiable[]>
@@ -79,14 +80,16 @@ function sendBatchedEmail(notifications: Notifiable[]): void {
   // Build email content
   let emailBody = '<h2>CalendarWarden Notifications</h2>\n\n';
 
-  // Add sections for each notification type
-  Object.entries(groupedNotifications).forEach(([type, notifs]) => {
-    const typeTitle =
-      {
-        jsonParseError: 'Configuration Errors',
-        ruleValidationError: 'Rule Validation Errors',
-        eventNotification: 'Event Notifications',
-      }[type] || 'Other Notifications';
+  // Section titles for each notification kind
+  const KIND_TITLES: Record<string, string> = {
+    [NOTIFIABLE_KIND.jsonParseError]: 'Configuration Errors',
+    [NOTIFIABLE_KIND.ruleValidationError]: 'Rule Validation Errors',
+    [NOTIFIABLE_KIND.eventNotification]: 'Event Notifications',
+  };
+
+  // Add sections for each notification kind
+  Object.entries(groupedNotifications).forEach(([kind, notifs]) => {
+    const typeTitle = KIND_TITLES[kind] || 'Other Notifications';
 
     emailBody += `<h3>${typeTitle}</h3>\n`;
     notifs.forEach((notification) => {

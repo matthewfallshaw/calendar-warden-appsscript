@@ -1,7 +1,13 @@
 import { z } from 'zod';
 import { ActionSchema } from '../actions/registry';
 import stringify from 'json-stable-stringify';
-import { TRANSPARENCY, type RecursiveMatcher, type Rule, type Notifiable } from '../types/rules';
+import {
+  NOTIFIABLE_KIND,
+  TRANSPARENCY,
+  type RecursiveMatcher,
+  type Rule,
+  type Notifiable,
+} from '../types/rules';
 
 /**
  * Generate a deterministic hash-based ID for consistent nag tracking
@@ -95,7 +101,7 @@ export const StringToRulesSchema = z
       // JSON parse error becomes a Notifiable
       const parseError = error instanceof Error ? error : new Error(String(error));
       notifiables.push({
-        type: 'jsonParseError',
+        kind: NOTIFIABLE_KIND.jsonParseError,
         id: generateStableId(jsonString, 'json-parse-error'),
         message: 'Rules configuration JSON parse error',
         details:
@@ -113,7 +119,7 @@ export const StringToRulesSchema = z
     // Step 2: Ensure we have an array
     if (!Array.isArray(rulesData)) {
       notifiables.push({
-        type: 'ruleValidationError',
+        kind: NOTIFIABLE_KIND.ruleValidationError,
         id: generateStableId(rulesData, 'rules-not-array'),
         message: 'Rules configuration must be an array',
         details:
@@ -140,7 +146,7 @@ export const StringToRulesSchema = z
           .join('<br>');
 
         notifiables.push({
-          type: 'ruleValidationError',
+          kind: NOTIFIABLE_KIND.ruleValidationError,
           id: generateStableId({ index, rule: ruleData }, 'rule-validation-error'),
           message: `Rule ${index + 1} validation failed`,
           details: `

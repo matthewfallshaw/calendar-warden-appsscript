@@ -3,6 +3,7 @@ import { checkAndFixCalendar } from '../../src/calendar/processor';
 import { getRulesFromProperties } from '../../src/rules/storage';
 import { addNotification } from '../../src/notifications/service';
 import { upcomingEvents } from '../../src/calendar/events';
+import { NOTIFIABLE_KIND } from '../../src/types/rules';
 import type { Notifiable } from '../../src/types';
 
 // Mock all dependencies
@@ -20,7 +21,7 @@ describe('checkAndFixCalendar notification integration', () => {
 
   it('should send notifications for rule validation errors', () => {
     const mockNotifiable: Notifiable = {
-      type: 'ruleValidationError',
+      kind: NOTIFIABLE_KIND.ruleValidationError,
       id: 'test-error-1',
       message: 'Rule 1 validation failed',
       details: '<p>Test validation error</p>',
@@ -44,14 +45,14 @@ describe('checkAndFixCalendar notification integration', () => {
   it('should send multiple notifications for multiple errors', () => {
     const mockNotifiables: Notifiable[] = [
       {
-        type: 'jsonParseError',
+        kind: NOTIFIABLE_KIND.jsonParseError,
         id: 'json-error-1',
         message: 'JSON parse error',
         details: '<p>JSON error</p>',
         timestamp: new Date(),
       },
       {
-        type: 'ruleValidationError',
+        kind: NOTIFIABLE_KIND.ruleValidationError,
         id: 'validation-error-1',
         message: 'Rule validation error',
         details: '<p>Validation error</p>',
@@ -103,14 +104,14 @@ describe('checkAndFixCalendar notification integration', () => {
   it('should add all notifiables when multiple errors exist', () => {
     const mockNotifiables: Notifiable[] = [
       {
-        type: 'ruleValidationError',
+        kind: NOTIFIABLE_KIND.ruleValidationError,
         id: 'test-1',
         message: 'Error 1',
         details: '<p>Error 1</p>',
         timestamp: new Date(),
       },
       {
-        type: 'ruleValidationError',
+        kind: NOTIFIABLE_KIND.ruleValidationError,
         id: 'test-2',
         message: 'Error 2',
         details: '<p>Error 2</p>',

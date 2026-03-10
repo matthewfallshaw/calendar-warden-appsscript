@@ -1,4 +1,5 @@
 import { CALENDAR_RULES_PROPERTY } from '../config/constants';
+import { NOTIFIABLE_KIND } from '../types/rules';
 import type { Notifiable, Result, Rule } from '../types';
 import { StringToRulesSchema } from './schema';
 
@@ -10,7 +11,7 @@ export function getRulesFromProperties(): Result<
   if (!rulesJson) {
     // No rules configured - notify the user
     const notifiable: Notifiable = {
-      type: 'ruleValidationError',
+      kind: NOTIFIABLE_KIND.ruleValidationError,
       id: 'no-rules-configured',
       message: 'No rules configured',
       details:

@@ -842,12 +842,17 @@ export type Job = {
   run: (caps: Capabilities) => void; // Synchronous
 };
 
-// Capabilities interface (minimal facade for IO)
+// Capabilities interface — the operations a Rule/Action/Job can perform.
+// This is the user-facing DSL, not a dump of all GAS APIs.
+// Infrastructure IO (PropertiesService for nag timestamps, Session for user
+// identity, script properties for config) is handled separately via simple
+// dependency injection where needed.
 export interface Capabilities {
   calendar: {
     upcoming(calendarId: string): EventWithCalendarId[];
     patch(event: EventWithCalendarId): EventWithCalendarId;
     insert(event: EventWithCalendarId, calendarId: string): EventWithCalendarId;
+    get(calendarId: string, eventId: string): EventWithCalendarId | null;
     nameOf(calendarId: string): string;
   };
   log(entry: LogEntry): void;
@@ -1110,6 +1115,7 @@ Current sync implementation handles basic recurring events. Future enhancements:
 - Actions: makeFree, makeBusy, removeAlerts, notify, sync — all Zod-schema-based
 - Notification service with statement-view nag behavior
 - Template system with escaped newline support
+- Notifiable type uses `kind` field with `NOTIFIABLE_KIND` constants (P5 compliance)
 - 127 tests passing, `npm run check` green
 
 ### What's Missing
@@ -1122,62 +1128,41 @@ Current sync implementation handles basic recurring events. Future enhancements:
 
 ## 15) Migration Path
 
-### Phase 1: Stabilize & Test Existing Code ⬅️ START HERE
+### Phase 2: Introduce Capabilities Interface ⬅️ START HERE
 
-Before introducing the new architecture, ensure existing code is well-tested and bugs are fixed.
+**Goal:** Abstract action/job IO behind an injected `Capabilities` interface for testability.
 
-#### Phase 1.3: Align Notifiable Type with Plan
-
-**Goal:** Update Notifiable type to use `kind` field and constants (P5 compliance)
-
-**Current state:**
-
-```ts
-interface Notifiable {
-  type: 'jsonParseError' | 'ruleValidationError' | 'eventNotification';
-  // ...
-}
-```
-
-**Target state:**
-
-```ts
-export const NOTIFIABLE_KIND = {
-  jsonParseError: 'jsonParseError',
-  ruleValidationError: 'ruleValidationError',
-  eventNotification: 'eventNotification',
-} as const;
-
-interface Notifiable {
-  kind: NotifiableKind; // Renamed from 'type'
-  // ...
-}
-```
-
-**Tasks:**
-
-1. Add `NOTIFIABLE_KIND` constants to `src/types/rules.ts`
-2. Rename `type` → `kind` in Notifiable interface
-3. Update all code creating Notifiables to use new field name
-4. Update tests
-
-**Success criteria:** No magic strings for notifiable kinds
-
----
-
-### Phase 2: Introduce Capabilities Interface
-
-**Goal:** Abstract IO operations for testability
+Capabilities is the user-facing DSL — the operations Rules/Actions/Jobs can perform (calendar, logging). Infrastructure IO (PropertiesService for nag timestamps, Session for user identity, script properties for config storage) remains separate and will be addressed via simple DI where needed in later phases.
 
 **Tasks:**
 
 1. Create `src/capabilities/types.ts` with `Capabilities` interface (see §10.1)
 2. Create `src/capabilities/gas.ts` with GAS implementation (see §10.2)
 3. Create `test/helpers/mock-capabilities.ts` for testing
-4. Update sync action to accept `caps: Capabilities` parameter
-5. Update existing code to receive `caps` parameter
+4. Thread `caps` through `applyAction()` first (smallest consumer — only calls `patchCalendarEvent`)
+5. Thread `caps` through sync action (biggest payoff — calls upcoming, patch, insert, nameOf)
+6. Thread `caps` through `checkAndFixCalendar()` / processor
 
-**Success criteria:** Sync action can be tested with mock Capabilities
+**Implementation notes (from code review 2026-03-10):**
+
+Current IO call sites that Capabilities will absorb:
+- `src/calendar/events.ts` — wraps `Calendar.Events` (list/get/patch). Exports `patchCalendarEvent()`, `upcomingEvents()`, `getCalendarEvent()`.
+- `src/actions/sync.ts` — calls `Calendar.Events?.insert()` directly in `createSyncedEvent()`, plus `patchCalendarEvent()` and `upcomingEvents()` from events.ts, plus `getCalendarName()` from templates.ts.
+
+Current IO call sites that are **infrastructure** (NOT Capabilities — handle via simple DI later):
+- `src/notifications/service.ts` — `PropertiesService` (nag timestamps), `Session.getActiveUser()` (email address), `sendEmail()`.
+- `src/actions/utils.ts` — `getProperty('selfLink')` for log block links.
+- `src/rules/storage.ts` — `PropertiesService` for rules JSON.
+- `src/config/properties.ts` — `PropertiesService` wrapper.
+
+Starting point: `applyAction()` in `src/actions/utils.ts`. It calls exactly one IO function (`patchCalendarEvent`), making it the smallest place to prove the pattern. Current tests (`test/actions/utils.test.ts`) use `vi.mock('../../src/calendar/events')` — the goal is to replace this with an injected `caps` parameter.
+
+Threading path: `applyAction(action, event)` → `applyAction(action, event, caps)`. Callers:
+- `src/calendar/processor.ts` (`checkAndFixCalendar`) — pass caps down
+- `src/web/handlers.ts` (`doGet`) — pass caps down
+- `src/entry-points.ts` — construct `gasCapabilities` and pass to processor/handlers
+
+**Success criteria:** `applyAction` and sync can be tested with mock Capabilities, no module-level mocking of calendar functions
 
 ---
 
