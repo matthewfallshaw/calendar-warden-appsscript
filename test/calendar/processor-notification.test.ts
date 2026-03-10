@@ -2,21 +2,23 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { checkAndFixCalendar } from '../../src/calendar/processor';
 import { getRulesFromProperties } from '../../src/rules/storage';
 import { addNotification } from '../../src/notifications/service';
-import { upcomingEvents } from '../../src/calendar/events';
 import { NOTIFIABLE_KIND } from '../../src/types/rules';
 import type { Notifiable } from '../../src/types';
+import { createMockCapabilities } from '../helpers/mock-capabilities';
 
-// Mock all dependencies
+// Mock dependencies (except calendar IO, which is now via caps)
 vi.mock('../../src/rules/storage');
 vi.mock('../../src/notifications/service');
-vi.mock('../../src/calendar/events');
 
 const mockCalendarId = 'test@example.com';
 
 describe('checkAndFixCalendar notification integration', () => {
+  let caps: ReturnType<typeof createMockCapabilities>;
+
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(upcomingEvents).mockReturnValue([]);
+    caps = createMockCapabilities();
+    caps.calendar.upcoming = vi.fn(() => []);
   });
 
   it('should send notifications for rule validation errors', () => {
@@ -36,7 +38,7 @@ describe('checkAndFixCalendar notification integration', () => {
       },
     });
 
-    checkAndFixCalendar(mockCalendarId);
+    checkAndFixCalendar(mockCalendarId, caps);
 
     expect(addNotification).toHaveBeenCalledTimes(1);
     expect(addNotification).toHaveBeenCalledWith(mockNotifiable);
@@ -68,7 +70,7 @@ describe('checkAndFixCalendar notification integration', () => {
       },
     });
 
-    checkAndFixCalendar(mockCalendarId);
+    checkAndFixCalendar(mockCalendarId, caps);
 
     expect(addNotification).toHaveBeenCalledTimes(2);
     expect(addNotification).toHaveBeenNthCalledWith(1, mockNotifiables[0]);
@@ -84,7 +86,7 @@ describe('checkAndFixCalendar notification integration', () => {
       },
     });
 
-    checkAndFixCalendar(mockCalendarId);
+    checkAndFixCalendar(mockCalendarId, caps);
 
     expect(addNotification).not.toHaveBeenCalled();
   });
@@ -95,7 +97,7 @@ describe('checkAndFixCalendar notification integration', () => {
       error: new Error('Storage failed'),
     });
 
-    const result = checkAndFixCalendar(mockCalendarId);
+    const result = checkAndFixCalendar(mockCalendarId, caps);
 
     expect(result).toEqual([]);
     expect(addNotification).not.toHaveBeenCalled();
@@ -127,7 +129,7 @@ describe('checkAndFixCalendar notification integration', () => {
       },
     });
 
-    checkAndFixCalendar(mockCalendarId);
+    checkAndFixCalendar(mockCalendarId, caps);
 
     // Verify both notifications were added
     expect(addNotification).toHaveBeenCalledTimes(2);

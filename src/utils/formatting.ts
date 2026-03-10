@@ -1,6 +1,6 @@
 import { getProperty } from '../config/properties';
 import type { EventWithCalendarId } from '../types';
-import { ACTION_TYPE, type ActionType } from '../actions/registry';
+import { ACTION_KIND, type ActionKind } from '../actions/registry';
 
 export function jsonOut(json: object): string {
   return JSON.stringify(json, null, 2);
@@ -11,7 +11,7 @@ export function googleCalendarFavicon(): string {
   return baseUrl + new Date().getDate() + '.ico';
 }
 
-export function eventActionURL(action: ActionType, event: EventWithCalendarId) {
+export function eventActionURL(action: ActionKind, event: EventWithCalendarId) {
   return (
     getProperty('selfLink') +
     '?calendarId=' +
@@ -23,13 +23,13 @@ export function eventActionURL(action: ActionType, event: EventWithCalendarId) {
   );
 }
 
-export function eventActionLink(action: ActionType, event: EventWithCalendarId): string {
+export function eventActionLink(action: ActionKind, event: EventWithCalendarId): string {
   return (
     '<a href="' +
     eventActionURL(action, event) +
     '">' +
     'make <em>' +
-    (action === ACTION_TYPE.makeFree ? 'Free' : 'Busy') +
+    (action === ACTION_KIND.makeFree ? 'Free' : 'Busy') +
     '</em>' +
     '</a>'
   );

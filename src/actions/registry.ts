@@ -15,12 +15,12 @@ export const ACTION_REGISTRY = {
 } as const satisfies Record<string, ActionSchemaType>;
 
 // Type-safe action types derived from registry
-export type ActionType = keyof typeof ACTION_REGISTRY;
+export type ActionKind = keyof typeof ACTION_REGISTRY;
 
 // Action type constants for type safety - auto-generated from registry
-export const ACTION_TYPE = Object.fromEntries(
-  (Object.keys(ACTION_REGISTRY) as ActionType[]).map((key) => [key, key])
-) as { [K in ActionType]: K };
+export const ACTION_KIND = Object.fromEntries(
+  (Object.keys(ACTION_REGISTRY) as ActionKind[]).map((key) => [key, key])
+) as { [K in ActionKind]: K };
 
 // ActionSchema union auto-generated from registry - no manual maintenance needed
 export const ActionSchema = z.union(

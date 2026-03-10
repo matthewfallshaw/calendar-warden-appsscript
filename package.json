@@ -39,7 +39,7 @@
     "format": "npx prettier --write src/**/*.ts",
     "format:check": "npx prettier --check src/**/*.ts",
     "type-check": "npx tsc --noEmit",
-    "check:unused": "ts-unused-exports tsconfig.json --excludePathsFromReport='types/index;matt_thinks_we_will_need_these'",
+    "check:unused": "ts-unused-exports tsconfig.json --excludePathsFromReport='types/index;matt_thinks_we_will_need_these;web/handlers;capabilities/types'",
     "check:todos": "rg -nUP -C1 --glob '!package.json' '(?s)/\\*[^*]*?TODO.*?\\*/|// TODO.*?\\n'",
     "test": "vitest run",
     "test:watch": "vitest",

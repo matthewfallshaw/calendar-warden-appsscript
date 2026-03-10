@@ -18,7 +18,8 @@
       "Bash(npm run test:*)",
       "Bash(npm test:*)",
       "Bash(npm run check:*)",
-      "Bash(npm run check:todos:*)"
+      "Bash(npm run check:todos:*)",
+      "Bash(npx vitest run:*)"
     ],
     "deny": [],
     "ask": []

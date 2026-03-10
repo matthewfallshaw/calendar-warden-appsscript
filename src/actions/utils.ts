@@ -1,4 +1,4 @@
-import { patchCalendarEvent } from '../calendar/events';
+import type { Capabilities } from '../capabilities';
 import { getProperty } from '../config/properties';
 import type { EventWithCalendarId } from '../types';
 import type { Action, Report } from './Action';
@@ -13,7 +13,11 @@ const LOG_BLOCK_PATTERN = /\[\[ Calendar Warden actions:(.*?)\]\]/;
  * Apply an action to an event with automatic logging and persistence
  * Action objects contain all user configuration baked into their functions
  */
-export function applyAction(action: Action, event: EventWithCalendarId): Report {
+export function applyAction(
+  action: Action,
+  event: EventWithCalendarId,
+  caps: Capabilities
+): Report {
   // 1. Transform the event (pure function with user config baked in)
   const transformedEvent = action.transform(event);
 
@@ -24,14 +28,14 @@ export function applyAction(action: Action, event: EventWithCalendarId): Report 
     : transformedEvent;
 
   // 3. Persist changes if needed
-  const persistedEvent = eventChanged ? patchCalendarEvent(loggedEvent) : loggedEvent;
+  const persistedEvent = eventChanged ? caps.calendar.patch(loggedEvent) : loggedEvent;
 
   // 4. Run side effects (notification sending, sync operations, etc.)
-  action.sideEffect?.(persistedEvent);
+  action.sideEffect?.(persistedEvent, caps);
 
   // 5. Log the action for debugging/monitoring
   console.log(
-    `Applied ${action.type} to event ${event.id}: ${action.eventLogTemplate(persistedEvent)}`
+    `Applied ${action.kind} to event ${event.id}: ${action.eventLogTemplate(persistedEvent)}`
   );
 
   return { event: persistedEvent };

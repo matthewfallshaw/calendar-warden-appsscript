@@ -7,14 +7,11 @@ import {
   responseSuccess,
 } from '../../src/web/handlers';
 import type { Request, EventWithCalendarId, Report } from '../../src/types';
+import { createMockCapabilities } from '../helpers/mock-capabilities';
 
 // Mock dependencies
 vi.mock('../../src/utils/validation', () => ({
   validParams: vi.fn(),
-}));
-
-vi.mock('../../src/calendar/events', () => ({
-  getCalendarEvent: vi.fn(),
 }));
 
 vi.mock('../../src/actions/utils', () => ({
@@ -31,10 +28,7 @@ vi.mock('../../src/utils/formatting', () => ({
   jsonOut: vi.fn(),
 }));
 
-// Validation is now done directly with ActionSchema.safeParse
-
 import { validParams } from '../../src/utils/validation';
-import { getCalendarEvent } from '../../src/calendar/events';
 import { standardTemplate, responseStandard } from '../../src/web/templates';
 import { jsonOut } from '../../src/utils/formatting';
 import { createSimpleAction, applyAction } from '../../src/actions/utils';
@@ -44,6 +38,7 @@ describe('web handlers', () => {
   let mockEvent: EventWithCalendarId;
   let mockReport: Report;
   let mockHtmlOutput: GoogleAppsScript.HTML.HtmlOutput;
+  let caps: ReturnType<typeof createMockCapabilities>;
 
   beforeEach(() => {
     mockRequest = {
@@ -75,13 +70,15 @@ describe('web handlers', () => {
       setXFrameOptionsMode: vi.fn(),
     } as any;
 
+    caps = createMockCapabilities();
+
     // Reset all mocks
     vi.clearAllMocks();
 
     // Setup default mock implementations
     vi.mocked(validParams).mockReturnValue(true);
-    vi.mocked(getCalendarEvent).mockReturnValue(mockEvent);
-    // makeEventBe is no longer used
+    // doGet now uses caps.calendar.get instead of getCalendarEvent
+    caps.calendar.get = vi.fn(() => mockEvent);
     vi.mocked(standardTemplate).mockReturnValue({
       status: '',
       message: '',
@@ -89,8 +86,7 @@ describe('web handlers', () => {
     });
     vi.mocked(responseStandard).mockReturnValue(mockHtmlOutput);
     vi.mocked(jsonOut).mockReturnValue('{"mocked": "json"}');
-    
-    // ActionSchema.safeParse runs directly, no mocking needed
+
     vi.mocked(createSimpleAction).mockReturnValue({
       type: 'makeFree',
       transform: vi.fn((event) => ({ ...event, transparency: 'transparent' })),
@@ -103,35 +99,40 @@ describe('web handlers', () => {
 
   describe('doGet', () => {
     it('should successfully process valid request', () => {
-      const result = doGet(mockRequest);
+      const result = doGet(mockRequest, caps);
 
       expect(validParams).toHaveBeenCalledWith(mockRequest.parameter);
-      expect(getCalendarEvent).toHaveBeenCalledWith('test-calendar@example.com', 'test-event-id');
+      expect(caps.calendar.get).toHaveBeenCalledWith(
+        'test-calendar@example.com',
+        'test-event-id'
+      );
       expect(createSimpleAction).toHaveBeenCalledWith('makeFree');
       expect(applyAction).toHaveBeenCalled();
-      // Should use new action system
-      expect(console.log).toHaveBeenCalledWith('doGet: processing makeFree for event test-event-id');
+      expect(console.log).toHaveBeenCalledWith(
+        'doGet: processing makeFree for event test-event-id'
+      );
       expect(result).toBe(mockHtmlOutput);
     });
 
     it('should return invalid params response for invalid parameters', () => {
       vi.mocked(validParams).mockReturnValue(false);
 
-      const result = doGet(mockRequest);
+      const result = doGet(mockRequest, caps);
 
       expect(validParams).toHaveBeenCalledWith(mockRequest.parameter);
-      expect(getCalendarEvent).not.toHaveBeenCalled();
-      // No action processing for invalid params
+      expect(caps.calendar.get).not.toHaveBeenCalled();
       expect(result).toBe(mockHtmlOutput);
     });
 
     it('should return event not found response when event is null', () => {
-      vi.mocked(getCalendarEvent).mockReturnValue(null);
+      caps.calendar.get = vi.fn(() => null);
 
-      const result = doGet(mockRequest);
+      const result = doGet(mockRequest, caps);
 
-      expect(getCalendarEvent).toHaveBeenCalledWith('test-calendar@example.com', 'test-event-id');
-      // No action processing when event not found
+      expect(caps.calendar.get).toHaveBeenCalledWith(
+        'test-calendar@example.com',
+        'test-event-id'
+      );
       expect(result).toBe(mockHtmlOutput);
     });
 
@@ -141,7 +142,7 @@ describe('web handlers', () => {
         throw error;
       });
 
-      const result = doGet(mockRequest);
+      const result = doGet(mockRequest, caps);
 
       expect(applyAction).toHaveBeenCalled();
       expect(result).toBe(mockHtmlOutput);
@@ -150,22 +151,22 @@ describe('web handlers', () => {
     it('should handle different action types', () => {
       mockRequest.parameter.action = 'makeBusy';
 
-      doGet(mockRequest);
+      doGet(mockRequest, caps);
 
       expect(createSimpleAction).toHaveBeenCalledWith('makeBusy');
       expect(applyAction).toHaveBeenCalled();
-      // Uses new action system
-      expect(console.log).toHaveBeenCalledWith('doGet: processing makeBusy for event test-event-id');
+      expect(console.log).toHaveBeenCalledWith(
+        'doGet: processing makeBusy for event test-event-id'
+      );
     });
 
     it('should handle unknown actions with error', () => {
       mockRequest.parameter.action = 'unknownAction';
 
-      const result = doGet(mockRequest);
+      const result = doGet(mockRequest, caps);
 
       expect(createSimpleAction).not.toHaveBeenCalled();
       expect(applyAction).not.toHaveBeenCalled();
-      // Should return error response for unknown actions
       expect(result).toBeDefined();
     });
   });

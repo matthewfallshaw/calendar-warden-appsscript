@@ -2,11 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Action } from '../../src/actions/Action';
 import { applyAction, createSimpleAction } from '../../src/actions/utils';
 import type { EventWithCalendarId } from '../../src/types';
-
-// Mock dependencies
-vi.mock('../../src/calendar/events', () => ({
-  patchCalendarEvent: vi.fn((event) => ({ ...event, patched: true })),
-}));
+import { createMockCapabilities } from '../helpers/mock-capabilities';
 
 vi.mock('../../src/config/properties', () => ({
   getProperty: vi.fn((key) => {
@@ -15,11 +11,10 @@ vi.mock('../../src/config/properties', () => ({
   }),
 }));
 
-import { patchCalendarEvent } from '../../src/calendar/events';
-
 describe('action utils', () => {
   let mockEvent: EventWithCalendarId;
   let mockAction: Action;
+  const caps = createMockCapabilities();
 
   beforeEach(() => {
     mockEvent = {
@@ -31,7 +26,7 @@ describe('action utils', () => {
     };
 
     mockAction = {
-      type: 'testAction',
+      kind: 'testAction',
       transform: vi.fn((event) => ({ ...event, transparency: 'transparent' })),
       eventLogTemplate: vi.fn(() => 'test action applied'),
       sideEffect: vi.fn(),
@@ -39,11 +34,13 @@ describe('action utils', () => {
     };
 
     vi.clearAllMocks();
+    // Reset caps.calendar.patch to return the event it receives
+    caps.calendar.patch = vi.fn((event: EventWithCalendarId) => event);
   });
 
   describe('applyAction', () => {
     it('should apply action and return report', () => {
-      const result = applyAction(mockAction, mockEvent);
+      const result = applyAction(mockAction, mockEvent, caps);
 
       expect(mockAction.transform).toHaveBeenCalledWith(mockEvent);
       expect(result).toHaveProperty('event');
@@ -51,21 +48,21 @@ describe('action utils', () => {
     });
 
     it('should patch event when changes are detected', () => {
-      applyAction(mockAction, mockEvent);
+      applyAction(mockAction, mockEvent, caps);
 
-      expect(patchCalendarEvent).toHaveBeenCalled();
+      expect(caps.calendar.patch).toHaveBeenCalled();
     });
 
     it('should not patch event when no changes detected', () => {
       mockAction.transform = vi.fn((event) => event); // No changes
 
-      applyAction(mockAction, mockEvent);
+      applyAction(mockAction, mockEvent, caps);
 
-      expect(patchCalendarEvent).not.toHaveBeenCalled();
+      expect(caps.calendar.patch).not.toHaveBeenCalled();
     });
 
     it('should call side effects if present', () => {
-      applyAction(mockAction, mockEvent);
+      applyAction(mockAction, mockEvent, caps);
 
       expect(mockAction.sideEffect).toHaveBeenCalled();
     });
@@ -73,11 +70,11 @@ describe('action utils', () => {
     it('should not call side effects if not defined', () => {
       mockAction.sideEffect = undefined;
 
-      expect(() => applyAction(mockAction, mockEvent)).not.toThrow();
+      expect(() => applyAction(mockAction, mockEvent, caps)).not.toThrow();
     });
 
     it('should log action application', () => {
-      applyAction(mockAction, mockEvent);
+      applyAction(mockAction, mockEvent, caps);
 
       expect(mockAction.eventLogTemplate).toHaveBeenCalled();
       expect(console.log).toHaveBeenCalledWith(
@@ -86,7 +83,7 @@ describe('action utils', () => {
     });
 
     it('should add event logging when event changes', () => {
-      const result = applyAction(mockAction, mockEvent);
+      const result = applyAction(mockAction, mockEvent, caps);
 
       // Should add extended properties with log
       expect(result.event.extendedProperties).toBeDefined();
@@ -101,7 +98,7 @@ describe('action utils', () => {
     it('should not modify event logging when no changes detected', () => {
       mockAction.transform = vi.fn((event) => event); // No changes
 
-      const result = applyAction(mockAction, mockEvent);
+      const result = applyAction(mockAction, mockEvent, caps);
 
       expect(result.event.extendedProperties).toBeUndefined();
       expect(result.event.description).not.toContain('[[ Calendar Warden actions:');
@@ -111,7 +108,7 @@ describe('action utils', () => {
       mockEvent.description =
         'Test description\n\n[[ Calendar Warden actions:\n  - 2023-01-01: previous action\n\n  <link>\n]]';
 
-      const result = applyAction(mockAction, mockEvent);
+      const result = applyAction(mockAction, mockEvent, caps);
 
       expect(result.event.description).toContain('previous action');
       expect(result.event.description).toContain('test action applied');
@@ -122,7 +119,7 @@ describe('action utils', () => {
     it('should create makeFree action', () => {
       const action = createSimpleAction('makeFree');
 
-      expect(action.type).toBe('makeFree');
+      expect(action.kind).toBe('makeFree');
       expect(typeof action.transform).toBe('function');
       expect(typeof action.eventLogTemplate).toBe('function');
     });
@@ -130,7 +127,7 @@ describe('action utils', () => {
     it('should create makeBusy action', () => {
       const action = createSimpleAction('makeBusy');
 
-      expect(action.type).toBe('makeBusy');
+      expect(action.kind).toBe('makeBusy');
       expect(typeof action.transform).toBe('function');
       expect(typeof action.eventLogTemplate).toBe('function');
     });
@@ -138,7 +135,7 @@ describe('action utils', () => {
     it('should create removeAlerts action', () => {
       const action = createSimpleAction('removeAlerts');
 
-      expect(action.type).toBe('removeAlerts');
+      expect(action.kind).toBe('removeAlerts');
       expect(typeof action.transform).toBe('function');
       expect(typeof action.eventLogTemplate).toBe('function');
     });
@@ -148,17 +145,17 @@ describe('action utils', () => {
     it('should detect no changes when objects are identical', () => {
       mockAction.transform = vi.fn((event) => event);
 
-      applyAction(mockAction, mockEvent);
+      applyAction(mockAction, mockEvent, caps);
 
-      expect(patchCalendarEvent).not.toHaveBeenCalled();
+      expect(caps.calendar.patch).not.toHaveBeenCalled();
     });
 
     it('should detect changes when objects are different', () => {
       mockAction.transform = vi.fn((event) => ({ ...event, transparency: 'transparent' }));
 
-      applyAction(mockAction, mockEvent);
+      applyAction(mockAction, mockEvent, caps);
 
-      expect(patchCalendarEvent).toHaveBeenCalled();
+      expect(caps.calendar.patch).toHaveBeenCalled();
     });
 
     it('should detect nested changes', () => {
@@ -167,9 +164,9 @@ describe('action utils', () => {
         reminders: { useDefault: false },
       }));
 
-      applyAction(mockAction, mockEvent);
+      applyAction(mockAction, mockEvent, caps);
 
-      expect(patchCalendarEvent).toHaveBeenCalled();
+      expect(caps.calendar.patch).toHaveBeenCalled();
     });
   });
 });

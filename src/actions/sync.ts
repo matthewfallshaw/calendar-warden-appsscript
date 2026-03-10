@@ -1,20 +1,20 @@
 import { z } from 'zod';
 import isEqual from 'fast-deep-equal';
-import { patchCalendarEvent, upcomingEvents } from '../calendar/events';
+import type { Capabilities } from '../capabilities';
 import type { EventWithCalendarId } from '../types';
-import { getCalendarName, processTemplate } from '../utils/templates';
+import { processTemplate } from '../utils/templates';
 import type { Action, ActionSchemaType } from './Action';
 import { addEventLog } from './utils';
 
-const ACTION_TYPE = 'sync' as const;
+const ACTION_KIND = 'sync' as const;
 
 // Type for sync configuration after Zod parsing
 type SyncConfig = {
-  type: 'sync';
+  kind: 'sync';
   targetCalendarId: string;
   excludeFields?: string[];
-  summaryTransform?: string;
-  descriptionTransform?: string;
+  summaryTemplate?: string;
+  descriptionTemplate?: string;
   eventLogTemplate?: string;
 };
 
@@ -24,30 +24,30 @@ const SYNC_SOURCE_CALENDAR_ID_PROPERTY = 'calendarWarden.sourceCalendarId';
 
 export const syncSchema: ActionSchemaType = z
   .object({
-    type: z.literal(ACTION_TYPE),
+    kind: z.literal(ACTION_KIND),
     targetCalendarId: z.string().min(1, 'Target calendar ID is required'),
     excludeFields: z.array(z.string()).optional(),
-    summaryTransform: z.string().optional(),
-    descriptionTransform: z.string().optional(),
+    summaryTemplate: z.string().optional(),
+    descriptionTemplate: z.string().optional(),
     eventLogTemplate: z.string().optional(),
   })
   .transform(
     (invocation): Action => ({
-      type: ACTION_TYPE,
+      kind: ACTION_KIND,
       transform: (event: EventWithCalendarId) => event, // Sync doesn't modify source event
-      sideEffect: (event: EventWithCalendarId) => {
+      sideEffect: (event: EventWithCalendarId, caps: Capabilities) => {
         /* TODO: Consider events with guests (or events for which I am a guest). Guests should not
            be sync'd, but the guest list should be added to the sync'd event description as an
            extension of the log block.
         */
-        syncEventToCalendar(event, invocation);
+        syncEventToCalendar(caps, event, invocation);
       },
       eventLogTemplate: (event: EventWithCalendarId) => {
         if (invocation.eventLogTemplate) {
           const context = buildSyncContext(event, invocation);
           return processTemplate(invocation.eventLogTemplate, context);
         }
-        return `synced to ${getCalendarName(invocation.targetCalendarId)}`;
+        return `synced to ${invocation.targetCalendarId}`;
       },
     })
   );
@@ -62,8 +62,7 @@ function buildSyncContext(event: EventWithCalendarId, config: SyncConfig): Recor
     'event.location': event.location || '',
     'event.status': event.status || '',
     'event.transparency': event.transparency || '',
-    'calendar.source.name': getCalendarName(event.calendarId),
-    'calendar.target.name': getCalendarName(config.targetCalendarId),
+    'calendar.source.id': event.calendarId,
     'calendar.target.id': config.targetCalendarId,
   };
 }
@@ -71,27 +70,39 @@ function buildSyncContext(event: EventWithCalendarId, config: SyncConfig): Recor
 /**
  * Sync an event to a target calendar with loop prevention
  */
-function syncEventToCalendar(sourceEvent: EventWithCalendarId, config: SyncConfig): void {
+function syncEventToCalendar(
+  caps: Capabilities,
+  sourceEvent: EventWithCalendarId,
+  config: SyncConfig
+): void {
   // Skip source events that are already sync'd from elsewhere (loop prevention)
   if (sourceEvent.extendedProperties?.private?.[SYNC_SOURCE_EVENT_ID_PROPERTY]) {
-    console.log(`Skipping sync of event ${sourceEvent.id} - already synced from another calendar`);
+    caps.log({
+      level: 'info',
+      code: 'sync_skip_loop',
+      human: `Skip sync for ${sourceEvent.id}; already a sync child.`,
+    });
     return;
   }
 
   try {
     // Search for existing sync'd event in target calendar
-    const existingEvent = findExistingSyncedEvent(sourceEvent, config.targetCalendarId);
+    const existingEvent = findExistingSyncedEvent(caps, sourceEvent, config.targetCalendarId);
 
     if (existingEvent) {
       // Update existing sync'd event
-      updateSyncedEvent(sourceEvent, existingEvent, config);
+      updateSyncedEvent(caps, sourceEvent, existingEvent, config);
     } else {
       // Create new sync'd event
-      createSyncedEvent(sourceEvent, config);
+      createSyncedEvent(caps, sourceEvent, config);
     }
   } catch (error) {
-    console.error(`Failed to sync event ${sourceEvent.id} to ${config.targetCalendarId}:`, error);
-    // Don't throw here to prevent breaking the entire rule processing
+    caps.log({
+      level: 'error',
+      code: 'sync_failed',
+      human: `Failed to sync ${sourceEvent.id} → ${config.targetCalendarId}`,
+      meta: { err: String(error) },
+    });
   }
 }
 
@@ -99,14 +110,13 @@ function syncEventToCalendar(sourceEvent: EventWithCalendarId, config: SyncConfi
  * Find existing sync'd event in target calendar
  */
 function findExistingSyncedEvent(
+  caps: Capabilities,
   sourceEvent: EventWithCalendarId,
   targetCalendarId: string
 ): EventWithCalendarId | null {
   try {
-    // Get all events from target calendar
-    const targetEvents = upcomingEvents(targetCalendarId);
+    const targetEvents = caps.calendar.upcoming(targetCalendarId);
 
-    // Find event with matching source event ID
     const existingEvent = targetEvents.find(
       (event) =>
         event.extendedProperties?.private?.[SYNC_SOURCE_EVENT_ID_PROPERTY] === sourceEvent.id
@@ -114,7 +124,12 @@ function findExistingSyncedEvent(
 
     return existingEvent || null;
   } catch (error) {
-    console.warn(`Could not search for existing sync'd event in ${targetCalendarId}:`, error);
+    caps.log({
+      level: 'warn',
+      code: 'sync_lookup_failed',
+      human: `Lookup failed in ${targetCalendarId}`,
+      meta: { err: String(error) },
+    });
     return null;
   }
 }
@@ -123,51 +138,60 @@ function findExistingSyncedEvent(
  * Update an existing sync'd event to match the source
  */
 function updateSyncedEvent(
+  caps: Capabilities,
   sourceEvent: EventWithCalendarId,
   existingEvent: EventWithCalendarId,
   config: SyncConfig
 ): void {
-  // Build updated event from source
   const updatedEvent = buildSyncedEventFromSource(sourceEvent, config);
 
   // Preserve target event's ID and calendar
   updatedEvent.id = existingEvent.id;
   updatedEvent.calendarId = existingEvent.calendarId;
 
-  // Update the event if there are changes
-  const hasChanges = hasEventChanges(existingEvent, updatedEvent);
-  if (hasChanges) {
-    // P1: Add log BEFORE IO operation
-    const logMessage = `synced from ${getCalendarName(sourceEvent.calendarId)}`;
-    const eventWithLog = addEventLog(updatedEvent, logMessage);
-
-    // Now persist to calendar
-    patchCalendarEvent(eventWithLog);
-
-    console.log(`Updated sync'd event ${existingEvent.id} in ${config.targetCalendarId}`);
+  if (!hasEventChanges(existingEvent, updatedEvent)) {
+    caps.log({
+      level: 'info',
+      code: 'sync_noop',
+      human: `No changes for ${existingEvent.id} in ${config.targetCalendarId}`,
+    });
+    return;
   }
+
+  // P1: Add log BEFORE IO operation
+  const logMessage = `synced from ${caps.calendar.nameOf(sourceEvent.calendarId)}`;
+  const eventWithLog = addEventLog(updatedEvent, logMessage);
+
+  caps.calendar.patch(eventWithLog);
+
+  caps.log({
+    level: 'info',
+    code: 'sync_updated',
+    human: `Updated ${existingEvent.id} in ${config.targetCalendarId}`,
+  });
 }
 
 /**
  * Create a new sync'd event in the target calendar
  */
-function createSyncedEvent(sourceEvent: EventWithCalendarId, config: SyncConfig): void {
-  // Build new event from source
+function createSyncedEvent(
+  caps: Capabilities,
+  sourceEvent: EventWithCalendarId,
+  config: SyncConfig
+): void {
   const newEvent = buildSyncedEventFromSource(sourceEvent, config);
 
   // P1: Add log BEFORE IO operation
-  const logMessage = `synced from ${getCalendarName(sourceEvent.calendarId)}`;
+  const logMessage = `synced from ${caps.calendar.nameOf(sourceEvent.calendarId)}`;
   const eventWithLog = addEventLog(newEvent, logMessage);
 
-  try {
-    // Create the event in target calendar
-    const createdEvent = Calendar.Events?.insert(eventWithLog, config.targetCalendarId);
-    if (createdEvent && createdEvent.id) {
-      console.log(`Created sync'd event ${createdEvent.id} in ${config.targetCalendarId}`);
-    }
-  } catch (error) {
-    console.error(`Failed to create sync'd event in ${config.targetCalendarId}:`, error);
-  }
+  caps.calendar.insert(eventWithLog, config.targetCalendarId);
+
+  caps.log({
+    level: 'info',
+    code: 'sync_created',
+    human: `Created event in ${config.targetCalendarId}`,
+  });
 }
 
 /**
@@ -194,15 +218,15 @@ function buildSyncedEventFromSource(
   }
 
   // Apply summary transformation
-  if (config.summaryTransform && syncedEvent.summary) {
+  if (config.summaryTemplate && syncedEvent.summary) {
     const context = buildSyncContext(sourceEvent, config);
-    syncedEvent.summary = processTemplate(config.summaryTransform, context);
+    syncedEvent.summary = processTemplate(config.summaryTemplate, context);
   }
 
   // Apply description transformation
-  if (config.descriptionTransform) {
+  if (config.descriptionTemplate) {
     const context = buildSyncContext(sourceEvent, config);
-    syncedEvent.description = processTemplate(config.descriptionTransform, context);
+    syncedEvent.description = processTemplate(config.descriptionTemplate, context);
   }
 
   // Set up extended properties for sync tracking
@@ -226,7 +250,6 @@ function buildSyncedEventFromSource(
  * Uses deep equality comparison to detect actual changes in field values.
  */
 function hasEventChanges(oldEvent: EventWithCalendarId, newEvent: EventWithCalendarId): boolean {
-  // Compare key event fields
   const fieldsToCompare = [
     'summary',
     'description',
@@ -242,9 +265,6 @@ function hasEventChanges(oldEvent: EventWithCalendarId, newEvent: EventWithCalen
     const oldValue = (oldEvent as unknown as Record<string, unknown>)[field];
     const newValue = (newEvent as unknown as Record<string, unknown>)[field];
 
-    // Use fast-deep-equal for reliable deep comparison (handles key ordering correctly)
-    // Note: Other JSON.stringify usages in codebase reviewed - all are legitimate
-    // (serialization for storage or display), not object comparison.
     if (!isEqual(oldValue, newValue)) {
       return true;
     }

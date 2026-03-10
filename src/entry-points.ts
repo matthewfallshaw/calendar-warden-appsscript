@@ -1,14 +1,17 @@
-import type { EventWithCalendarId } from './types';
+import type { EventWithCalendarId, Request } from './types';
+import { createCapabilities } from './capabilities';
 import { checkAndFixCalendar } from './calendar/processor';
 import { checkEmailAccount } from './email/processor';
 import { clearOldNagTimestamps } from './notifications/cleanup';
 import { getProperty } from './config/properties';
+import { doGet as doGetHandler } from './web/handlers';
 
 /**
  * checkCalendars
  */
 export function checkCalendars(): void {
-  checkAndFixCalendar(getProperty('defaultCalendar'));
+  const caps = createCapabilities();
+  checkAndFixCalendar(getProperty('defaultCalendar'), caps);
 }
 
 /**
@@ -17,16 +20,25 @@ export function checkCalendars(): void {
 export function checkCalendarFromChangeEvent(
   data: GoogleAppsScript.Events.CalendarEventUpdated
 ): EventWithCalendarId[] {
-  // { calendarId=example@gmail.com, authMode=FULL, triggerUid=706555 }
+  const caps = createCapabilities();
   const calendarId = data.calendarId;
-  return checkAndFixCalendar(calendarId);
+  return checkAndFixCalendar(calendarId, caps);
 }
 
 /**
  * checkEmail
  */
 export function checkEmail(): void {
-  checkEmailAccount();
+  const caps = createCapabilities();
+  checkEmailAccount(caps);
+}
+
+/**
+ * Web App server. Handle GET requests (from links in generated emails).
+ */
+export function doGet(request: GoogleAppsScript.Events.DoGet): GoogleAppsScript.HTML.HtmlOutput {
+  const caps = createCapabilities();
+  return doGetHandler(request as unknown as Request, caps);
 }
 
 // Export the cleanup function directly

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { checkAndFixCalendar } from '../../src/calendar/processor';
 import type { EventWithCalendarId, Rule } from '../../src/types';
+import { createMockCapabilities } from '../helpers/mock-capabilities';
 
-// Mock all dependencies
+// Mock dependencies (except calendar IO, which is now via caps)
 vi.mock('../../src/config/properties', () => ({
   getProperty: vi.fn(),
 }));
@@ -19,18 +20,10 @@ vi.mock('../../src/actions/registry', () => ({
   applyAction: vi.fn(),
 }));
 
-vi.mock('../../src/calendar/events', () => ({
-  upcomingEvents: vi.fn(),
-}));
-
-// Nag system temporarily disabled during migration
-
 import { getProperty } from '../../src/config/properties';
 import { getRulesFromProperties } from '../../src/rules/storage';
 import { evaluateRecursiveMatcher } from '../../src/rules/recursive-matcher';
 import { applyAction } from '../../src/actions/registry';
-import { upcomingEvents } from '../../src/calendar/events';
-// Nag imports removed during migration
 
 describe('checkAndFixCalendar', () => {
   const mockCalendarId = 'test-calendar@example.com';
@@ -39,6 +32,7 @@ describe('checkAndFixCalendar', () => {
   let mockEvent: EventWithCalendarId;
   let mockRule: Rule;
   let mockAction: any;
+  let caps: ReturnType<typeof createMockCapabilities>;
 
   beforeEach(() => {
     mockEvent = {
@@ -51,7 +45,10 @@ describe('checkAndFixCalendar', () => {
 
     mockAction = {
       type: 'makeFree',
-      transform: vi.fn((event: EventWithCalendarId) => ({ ...event, transparency: 'transparent' })),
+      transform: vi.fn((event: EventWithCalendarId) => ({
+        ...event,
+        transparency: 'transparent',
+      })),
       eventLogTemplate: vi.fn(() => 'made free'),
     };
 
@@ -62,6 +59,8 @@ describe('checkAndFixCalendar', () => {
       actions: [mockAction],
       continue: false,
     };
+
+    caps = createMockCapabilities();
 
     // Reset all mocks
     vi.clearAllMocks();
@@ -80,16 +79,16 @@ describe('checkAndFixCalendar', () => {
       },
     });
 
-    vi.mocked(upcomingEvents).mockReturnValue([mockEvent]);
+    caps.calendar.upcoming = vi.fn(() => [mockEvent]);
     vi.mocked(evaluateRecursiveMatcher).mockReturnValue(false);
     vi.mocked(applyAction).mockReturnValue({ event: mockEvent });
   });
 
   describe('basic functionality', () => {
     it('should process calendar events successfully', () => {
-      checkAndFixCalendar(mockCalendarId);
+      checkAndFixCalendar(mockCalendarId, caps);
 
-      expect(upcomingEvents).toHaveBeenCalledWith(mockCalendarId);
+      expect(caps.calendar.upcoming).toHaveBeenCalledWith(mockCalendarId);
       expect(getRulesFromProperties).toHaveBeenCalled();
       expect(console.log).toHaveBeenCalledWith(
         `checkAndFixCalendar: processing calendar ${mockCalendarId}`
@@ -102,7 +101,7 @@ describe('checkAndFixCalendar', () => {
         error: new Error('Parse error'),
       });
 
-      const result = checkAndFixCalendar(mockCalendarId);
+      const result = checkAndFixCalendar(mockCalendarId, caps);
 
       expect(result).toEqual([]);
       expect(console.error).toHaveBeenCalledWith('Failed to parse rules:', expect.any(Error));
@@ -113,20 +112,19 @@ describe('checkAndFixCalendar', () => {
       vi.mocked(evaluateRecursiveMatcher).mockReturnValue(true);
       vi.mocked(applyAction).mockReturnValue({ event: transformedEvent });
 
-      checkAndFixCalendar(mockCalendarId);
+      checkAndFixCalendar(mockCalendarId, caps);
 
       expect(evaluateRecursiveMatcher).toHaveBeenCalledWith(mockRule.matcher, mockEvent);
-      expect(applyAction).toHaveBeenCalledWith(mockAction, mockEvent);
+      expect(applyAction).toHaveBeenCalledWith(mockAction, mockEvent, caps);
       expect(console.log).toHaveBeenCalledWith(`event: ${mockEvent.id} matched ${mockRule.name}`);
     });
 
     it('should not apply actions to non-matching events', () => {
       vi.mocked(evaluateRecursiveMatcher).mockReturnValue(false);
 
-      checkAndFixCalendar(mockCalendarId);
+      checkAndFixCalendar(mockCalendarId, caps);
 
       expect(applyAction).not.toHaveBeenCalled();
     });
   });
-
 });

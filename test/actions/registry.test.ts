@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { ACTION_REGISTRY, ActionSchema, ACTION_TYPE, type ActionType } from '../../src/actions/registry';
+import { ACTION_REGISTRY, ActionSchema, ACTION_KIND, type ActionKind } from '../../src/actions/registry';
 import type { EventWithCalendarId } from '../../src/types';
 
 describe('ACTION_REGISTRY', () => {
@@ -22,14 +22,14 @@ describe('ACTION_REGISTRY', () => {
       expect(ACTION_REGISTRY).toHaveProperty('removeAlerts');
     });
 
-    it('should export ACTION_TYPE constants', () => {
-      expect(ACTION_TYPE.makeFree).toBe('makeFree');
-      expect(ACTION_TYPE.makeBusy).toBe('makeBusy');
-      expect(ACTION_TYPE.removeAlerts).toBe('removeAlerts');
+    it('should export ACTION_KIND constants', () => {
+      expect(ACTION_KIND.makeFree).toBe('makeFree');
+      expect(ACTION_KIND.makeBusy).toBe('makeBusy');
+      expect(ACTION_KIND.removeAlerts).toBe('removeAlerts');
     });
 
-    it('should have consistent ActionType union', () => {
-      const actionTypes: ActionType[] = ['makeFree', 'makeBusy', 'removeAlerts', 'notify', 'sync'];
+    it('should have consistent ActionKind union', () => {
+      const actionTypes: ActionKind[] = ['makeFree', 'makeBusy', 'removeAlerts', 'notify', 'sync'];
       const registryKeys = Object.keys(ACTION_REGISTRY);
       
       expect(registryKeys.sort()).toEqual(actionTypes.sort());
@@ -40,7 +40,7 @@ describe('ACTION_REGISTRY', () => {
     it('should parse makeFree schema correctly', () => {
       const result = ACTION_REGISTRY.makeFree.parse('makeFree');
       
-      expect(result).toHaveProperty('type', 'makeFree');
+      expect(result).toHaveProperty('kind', 'makeFree');
       expect(result).toHaveProperty('transform');
       expect(result).toHaveProperty('eventLogTemplate');
       expect(result).toHaveProperty('templateGenerators');
@@ -52,7 +52,7 @@ describe('ACTION_REGISTRY', () => {
     it('should parse makeBusy schema correctly', () => {
       const result = ACTION_REGISTRY.makeBusy.parse('makeBusy');
       
-      expect(result).toHaveProperty('type', 'makeBusy');
+      expect(result).toHaveProperty('kind', 'makeBusy');
       expect(result).toHaveProperty('transform');
       expect(result).toHaveProperty('eventLogTemplate');
       expect(result).toHaveProperty('templateGenerators');
@@ -61,7 +61,7 @@ describe('ACTION_REGISTRY', () => {
     it('should parse removeAlerts schema correctly', () => {
       const result = ACTION_REGISTRY.removeAlerts.parse('removeAlerts');
       
-      expect(result).toHaveProperty('type', 'removeAlerts');
+      expect(result).toHaveProperty('kind', 'removeAlerts');
       expect(result).toHaveProperty('transform');
       expect(result).toHaveProperty('eventLogTemplate');
       expect(result.templateGenerators).toBeUndefined();
@@ -79,9 +79,9 @@ describe('ACTION_REGISTRY', () => {
       const makeBusyResult = ActionSchema.parse('makeBusy'); 
       const removeAlertsResult = ActionSchema.parse('removeAlerts');
 
-      expect(makeFreeResult.type).toBe('makeFree');
-      expect(makeBusyResult.type).toBe('makeBusy');
-      expect(removeAlertsResult.type).toBe('removeAlerts');
+      expect(makeFreeResult.kind).toBe('makeFree');
+      expect(makeBusyResult.kind).toBe('makeBusy');
+      expect(removeAlertsResult.kind).toBe('removeAlerts');
     });
 
     it('should reject invalid action types', () => {

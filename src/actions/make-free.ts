@@ -4,11 +4,11 @@ import type { EventWithCalendarId } from '../types';
 import { TRANSPARENCY } from '../types/rules';
 import { eventActionLink, eventActionURL } from '../utils/formatting';
 
-const ACTION_TYPE = 'makeFree' as const;
+const ACTION_KIND = 'makeFree' as const;
 
-export const makeFreeSchema: ActionSchemaType = z.literal(ACTION_TYPE).transform(
+export const makeFreeSchema: ActionSchemaType = z.literal(ACTION_KIND).transform(
   (): Action => ({
-    type: ACTION_TYPE,
+    kind: ACTION_KIND,
     transform: (event: EventWithCalendarId) => {
       const isAlreadyFree =
         event.transparency === TRANSPARENCY.transparent && !event.description?.includes('[busy]');
@@ -24,8 +24,8 @@ export const makeFreeSchema: ActionSchemaType = z.literal(ACTION_TYPE).transform
     },
     eventLogTemplate: () => 'made free',
     templateGenerators: (event: EventWithCalendarId) => ({
-      [`action.${ACTION_TYPE}.link`]: eventActionLink(ACTION_TYPE, event),
-      [`action.${ACTION_TYPE}.url`]: eventActionURL(ACTION_TYPE, event),
+      [`action.${ACTION_KIND}.link`]: eventActionLink(ACTION_KIND, event),
+      [`action.${ACTION_KIND}.url`]: eventActionURL(ACTION_KIND, event),
     }),
   })
 );

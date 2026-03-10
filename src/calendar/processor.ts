@@ -1,14 +1,14 @@
 import { applyAction } from '../actions/registry';
+import type { Capabilities } from '../capabilities';
 import { addNotification, processBatchedNotifications } from '../notifications/service';
 import { evaluateRecursiveMatcher } from '../rules/recursive-matcher';
 import { getRulesFromProperties } from '../rules/storage';
 import type { EventWithCalendarId } from '../types';
-import { upcomingEvents } from './events';
 
 /**
  * checkAndFixCalendar
  */
-export function checkAndFixCalendar(calendarId: string): EventWithCalendarId[] {
+export function checkAndFixCalendar(calendarId: string, caps: Capabilities): EventWithCalendarId[] {
   console.log(`checkAndFixCalendar: processing calendar ${calendarId}`);
   const rulesResult = getRulesFromProperties();
   if (!rulesResult.ok) {
@@ -22,7 +22,7 @@ export function checkAndFixCalendar(calendarId: string): EventWithCalendarId[] {
   notifiables.forEach((notifiable) => addNotification(notifiable));
 
   // Process events with valid rules
-  const events = upcomingEvents(calendarId);
+  const events = caps.calendar.upcoming(calendarId);
   const processedEvents = events.map((event) => {
     let currentEvent = event;
 
@@ -38,7 +38,7 @@ export function checkAndFixCalendar(calendarId: string): EventWithCalendarId[] {
 
         // Apply each action in sequence
         for (const action of rule.actions) {
-          const result = applyAction(action, currentEvent);
+          const result = applyAction(action, currentEvent, caps);
           currentEvent = result.event;
         }
 

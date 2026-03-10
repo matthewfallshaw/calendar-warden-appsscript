@@ -5,18 +5,18 @@ import type {
   EventWithCalendarId,
   Report,
 } from '../types';
+import type { Capabilities } from '../capabilities';
 import { validParams } from '../utils/validation';
 import { jsonOut } from '../utils/formatting';
-import { getCalendarEvent } from '../calendar/events';
 import { createSimpleAction, applyAction } from '../actions/utils';
-import { ActionType, ACTION_TYPE } from '../actions/registry';
+import { ActionKind, ACTION_KIND } from '../actions/registry';
 import { standardTemplate, responseStandard } from './templates';
 
 /**
  * Check if an action is valid
  */
-function isValidAction(action: string): action is ActionType {
-  return Object.values(ACTION_TYPE).includes(action as ActionType);
+function isValidAction(action: string): action is ActionKind {
+  return Object.values(ACTION_KIND).includes(action as ActionKind);
 }
 
 export function responseInvalidParams(request: Request): GoogleAppsScript.HTML.HtmlOutput {
@@ -76,7 +76,7 @@ export function responseSuccess(report: Report): GoogleAppsScript.HTML.HtmlOutpu
 /**
  * Web App server. Handle GET requests (from links in generated emails).
  */
-export function doGet(request: Request): GoogleAppsScript.HTML.HtmlOutput {
+export function doGet(request: Request, caps: Capabilities): GoogleAppsScript.HTML.HtmlOutput {
   // Should really be a POST, but that's hard to do from an email
   const params: RequestParameters = request.parameter;
 
@@ -84,7 +84,7 @@ export function doGet(request: Request): GoogleAppsScript.HTML.HtmlOutput {
     return responseInvalidParams(request);
   }
 
-  const event = getCalendarEvent(params.calendarId, params.eventId);
+  const event = caps.calendar.get(params.calendarId, params.eventId);
   if (!event) {
     return responseEventNotFound(request);
   }
@@ -99,7 +99,7 @@ export function doGet(request: Request): GoogleAppsScript.HTML.HtmlOutput {
 
     // Create and apply the action
     const action = createSimpleAction(params.action);
-    const result = applyAction(action, event);
+    const result = applyAction(action, event, caps);
     const report = { event: result.event, message: action.eventLogTemplate(result.event) };
     return responseSuccess(report);
   } catch (err: unknown) {

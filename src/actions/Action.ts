@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import type { Capabilities } from '../capabilities';
 import type { EventWithCalendarId } from '../types';
 
 /**
@@ -6,9 +7,9 @@ import type { EventWithCalendarId } from '../types';
  * This represents an action that can be applied to an event.
  */
 export interface Action {
-  type: string;
+  kind: string;
   transform: (event: EventWithCalendarId) => EventWithCalendarId;
-  sideEffect?: (event: EventWithCalendarId) => void;
+  sideEffect?: (event: EventWithCalendarId, caps: Capabilities) => void;
 
   // Representations of the Action on an Event, used by e.g. notifications
   templateGenerators?: (event: EventWithCalendarId) => Record<string, string>;

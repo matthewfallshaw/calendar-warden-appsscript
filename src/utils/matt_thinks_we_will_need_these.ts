@@ -1,6 +1,6 @@
 import type { EventWithCalendarId } from '../types';
 import { assert } from './helpers';
-import { ACTION_TYPE } from '../actions/registry';
+import { ACTION_KIND } from '../actions/registry';
 import { eventActionLink } from './formatting';
 
 export function eventSummary(event: EventWithCalendarId) {
@@ -11,9 +11,9 @@ export function eventSummary(event: EventWithCalendarId) {
     (event.start ? event.start.date || event.start.dateTime : 'no start date') +
     ') ' +
     '[' +
-    eventActionLink(ACTION_TYPE.makeFree, event) +
+    eventActionLink(ACTION_KIND.makeFree, event) +
     '] [' +
-    eventActionLink(ACTION_TYPE.makeBusy, event) +
+    eventActionLink(ACTION_KIND.makeBusy, event) +
     ']'
   );
 }

@@ -1,13 +1,12 @@
-// EventWithCalendarId type is used in function signatures
+import type { Capabilities } from '../capabilities';
 import { GmailTags } from '../config/constants';
-import { getCalendarEvent } from '../calendar/events';
 import { createSimpleAction, applyAction } from '../actions/utils';
-import { ACTION_TYPE } from '../actions/registry';
+import { ACTION_KIND } from '../actions/registry';
 
 /**
  * Check email account for flagged events.
  */
-export function checkEmailAccount(): void {
+export function checkEmailAccount(caps: Capabilities): void {
   [GmailTags.MakeFree, GmailTags.MakeBusy].map((tag) => {
     // Search for events with TAG_MAKE_FREE or TAG_MAKE_BUSY
     let label = GmailApp.getUserLabelByName(tag);
@@ -31,13 +30,13 @@ export function checkEmailAccount(): void {
         while (matches !== null) {
           const calendarId = matches[1];
           const eventId = matches[2];
-          const event = getCalendarEvent(calendarId, eventId);
+          const event = caps.calendar.get(calendarId, eventId);
           // make free or busy and replace with TAG_MADE_FREE|BUSY label
           if (event) {
             if (tag === GmailTags.MakeFree) {
               console.log(`email: processing TAG_MAKE_FREE for event ${eventId}`);
-              const action = createSimpleAction(ACTION_TYPE.makeFree);
-              const result = applyAction(action, event);
+              const action = createSimpleAction(ACTION_KIND.makeFree);
+              const result = applyAction(action, event, caps);
               console.info({
                 'From checkEmailAccount:':
                   `Event ${result.event.htmlLink} made free ` +
@@ -45,8 +44,8 @@ export function checkEmailAccount(): void {
               });
             } else {
               console.log(`email: processing TAG_MAKE_BUSY for event ${eventId}`);
-              const action = createSimpleAction(ACTION_TYPE.makeBusy);
-              const result = applyAction(action, event);
+              const action = createSimpleAction(ACTION_KIND.makeBusy);
+              const result = applyAction(action, event, caps);
               console.info({
                 'From checkEmailAccount:':
                   `Event ${result.event.htmlLink} made busy ` +

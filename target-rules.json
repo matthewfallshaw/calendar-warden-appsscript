@@ -1,0 +1,125 @@
+[
+  {
+    "name": "Handle reserved slots",
+    "calendarId": ".*",
+    "matcher": {
+      "descriptionRegex": "reserved (personal|bellroy|miri)"
+    },
+    "actions": [
+      {
+        "kind": "makeFree"
+      },
+      {
+        "kind": "sync",
+        "targetCalendars": [
+          "matthew.fallshaw@gmail.com",
+          "matt@bellroy.com",
+          "matt@intelligence.org"
+        ],
+        "summaryTemplate": "Reserved",
+        "descriptionTemplate": "",
+        "transparency": "opaque"
+      }
+    ],
+    "continue": false
+  },
+  {
+    "name": "Auto-remove Reclaim alerts",
+    "calendarId": ".*",
+    "matcher": {
+      "descriptionRegex": "This event was created by Reclaim"
+    },
+    "actions": [
+      {
+        "kind": "removeAlerts"
+      }
+    ],
+    "continue": true
+  },
+  {
+    "name": "Auto-remove block alerts",
+    "calendarId": ".*",
+    "matcher": {
+      "summaryRegex": "^[Bb]lock$"
+    },
+    "actions": [
+      {
+        "kind": "removeAlerts"
+      }
+    ],
+    "continue": true
+  },
+  {
+    "name": "Sync bellroy to miri",
+    "calendarId": "matt@bellroy.com",
+    "matcher": {
+      "transparency": "opaque"
+    },
+    "actions": [
+      {
+        "kind": "sync",
+        "targetCalendars": ["matt@intelligence.org"],
+        "summaryTemplate": "Bellroy commitment",
+        "descriptionTemplate": ""
+      }
+    ]
+  },
+  {
+    "name": "Sync miri to bellroy",
+    "calendarId": "matt@intelligence.org",
+    "matcher": {
+      "transparency": "opaque"
+    },
+    "actions": [
+      {
+        "kind": "sync",
+        "targetCalendars": ["matt@bellroy.com"],
+        "summaryTemplate": "MIRI commitment",
+        "descriptionTemplate": ""
+      }
+    ]
+  },
+  {
+    "name": "Copy bellroy & miri to personal",
+    "calendarId": "matt@bellroy.com|matt@intelligence.org",
+    "matcher": {
+      "transparency": "opaque"
+    },
+    "actions": [
+      {
+        "kind": "sync",
+        "targetCalendars": ["matthew.fallshaw@gmail.com"]
+      }
+    ]
+  },
+  {
+    "name": "Block personal on work calendars",
+    "calendarId": "matthew.fallshaw@gmail.com",
+    "matcher": {
+      "transparency": "opaque"
+    },
+    "actions": [
+      {
+        "kind": "sync",
+        "targetCalendars": ["matt@bellroy.com", "matt@intelligence.org"],
+        "summaryTemplate": "personal commitment",
+        "descriptionTemplate": ""
+      }
+    ]
+  },
+  {
+    "name": "Notify on blocking family events",
+    "calendarId": "fallabria@gmail.com",
+    "matcher": {
+      "transparency": "opaque"
+    },
+    "actions": [
+      {
+        "kind": "notify",
+        "template": "<p>Event <strong>{{event.summary}}</strong> on {{calendar.name}} is blocking your time.</p>\n<p>{{action.makeFree.link}} if this shouldn't block your availability, or {{action.makeBusy.link}} to confirm it should.</p>",
+        "subject": "Family calendar: {{event.summary}} is blocking"
+      }
+    ],
+    "continue": true
+  }
+]

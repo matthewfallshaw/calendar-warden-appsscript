@@ -5,17 +5,17 @@ import type { EventWithCalendarId, Notifiable } from '../types';
 import { getCalendarName, processTemplate } from '../utils/templates';
 import type { Action, ActionSchemaType } from './Action';
 
-const ACTION_TYPE = 'notify' as const;
+const ACTION_KIND = 'notify' as const;
 
 export const notifySchema: ActionSchemaType = z
   .object({
-    type: z.literal(ACTION_TYPE),
+    kind: z.literal(ACTION_KIND),
     template: z.string().min(1, 'Template cannot be empty'),
     subject: z.string().optional(),
   })
   .transform(
     (invocation): Action => ({
-      type: ACTION_TYPE,
+      kind: ACTION_KIND,
       transform: (event: EventWithCalendarId) => event, // Notify doesn't modify event
       sideEffect: (event: EventWithCalendarId) => {
         // Build a minimal context for template processing
