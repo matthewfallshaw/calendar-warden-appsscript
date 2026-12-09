@@ -38,8 +38,8 @@ export function actionLink(action: UrlAction, event: EventWithCalendarId): strin
 }
 
 /**
- * Link to the event. The data attributes identify it to anything reading our emails (checkEmail,
- * the Gmail add-on); eventRefsIn finds them.
+ * Link to the event. The data attributes identify it to the Gmail add-on;
+ * eventRefsIn finds them.
  */
 export function eventLink(event: EventWithCalendarId): string {
   return (

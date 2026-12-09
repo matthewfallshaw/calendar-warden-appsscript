@@ -12,7 +12,7 @@ vi.mock('../../src/config/properties', () => ({
   ),
 }));
 
-// The pattern checkEmail uses to find events in a labelled email.
+// The pattern the Gmail add-on uses to find events in an email.
 const EMAIL_EVENT_PATTERN = /data-calendar-id="([^"]+)" +data-event-id="([^"]+)"/g;
 
 function notifyAbout(event: EventWithCalendarId, template: string): Notifiable {
@@ -33,7 +33,7 @@ describe('notify template context', () => {
 
   beforeEach(() => vi.clearAllMocks());
 
-  it('event.link links to the event and carries ids that checkEmail can find', () => {
+  it('event.link links to the event and carries ids that the Gmail add-on can find', () => {
     const { message } = notifyAbout(event, '{{event.link}}');
 
     expect(message).toContain(

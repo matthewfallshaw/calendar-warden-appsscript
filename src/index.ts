@@ -9,7 +9,7 @@ import * as webTemplates from './web/templates';
 
 // Make all functions globally available by assigning to globalThis
 Object.assign(globalThis as object, {
-  // Entry point functions (checkCalendars, checkEmail, doGet, etc.)
+  // Entry point functions (checkCalendars, doGet, etc.)
   ...entryPoints,
   // Web templates (for HTML)
   ...webTemplates,

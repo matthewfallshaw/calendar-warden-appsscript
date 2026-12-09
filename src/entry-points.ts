@@ -1,7 +1,6 @@
 import type { EventWithCalendarId, Request } from './types';
 import { createCapabilities } from './capabilities';
 import { checkAndFixCalendar } from './calendar/processor';
-import { checkEmailAccount } from './email/processor';
 import { clearOldNagTimestamps } from './notifications/cleanup';
 import { processBatchedNotifications, reportError } from './notifications/service';
 import { getProperty } from './config/properties';
@@ -38,13 +37,6 @@ export function checkCalendarFromChangeEvent(
     'checkCalendarFromChangeEvent',
     () => holdingScriptLock(() => checkAndFixCalendar(data.calendarId, createCapabilities())) ?? []
   );
-}
-
-/**
- * checkEmail
- */
-export function checkEmail(): void {
-  sendingNotifications('checkEmail', () => checkEmailAccount(createCapabilities()));
 }
 
 /**
