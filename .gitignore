@@ -16,3 +16,4 @@ ignore/
 /*.d.ts.map
 /*.js
 !eslint.config.*
+!rollup.config.js
