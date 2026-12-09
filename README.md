@@ -6,9 +6,8 @@ A Google Apps Script that watches your Google Calendars and applies rules to upc
 
 Each notification email links to the events it is about. For each event you can:
 
-- click an action link (handled by the script's web app);
+- click an action link (handled by the script's web app); or
 - use the Gmail add-on's **Free** / **Busy** buttons, shown beside the open email;
-- apply the Gmail label `free-calendar-event` or `busy-calendar-event` to the email; `checkEmail` applies it and relabels the thread `calendar-event-made-free` / `calendar-event-made-busy`.
 
 Every change is recorded on the event, in a `[[ Calendar Warden actions: … ]]` block at the end of its description.
 
@@ -25,7 +24,6 @@ Every change is recorded on the event, in a `[[ Calendar Warden actions: … ]]`
 6. **Triggers**: add installable triggers for the functions in `src/entry-points.ts`:
    - `checkCalendars`: time-driven.
    - `checkCalendarFromChangeEvent`: "From calendar, Calendar updated", one per calendar to watch.
-   - `checkEmail`: time-driven, if you use the Gmail labels.
    - `clearOldNagTimestamps`: time-driven.
 7. **Gmail add-on**: **Deploy > Test deployments > Install**. The add-on then appears in Gmail's side panel.
 
