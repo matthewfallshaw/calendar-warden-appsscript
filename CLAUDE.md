@@ -19,6 +19,7 @@ src/
 ├── email/          # Email sending and processing
 ├── notifications/  # Nag system and cleanup
 ├── web/            # Web handlers and templates
+├── addon/          # Gmail add-on: card for a notification email, Free/Busy buttons
 ├── entry-points.ts # GAS trigger functions
 └── index.ts        # Entry point that makes functions globally available
 ```

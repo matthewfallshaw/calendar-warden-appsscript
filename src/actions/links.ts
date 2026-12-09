@@ -2,7 +2,7 @@ import { getProperty } from '../config/properties';
 import type { EventWithCalendarId } from '../types';
 import type { UrlAction } from './Action';
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

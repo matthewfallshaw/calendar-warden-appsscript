@@ -6,6 +6,9 @@ import { clearOldNagTimestamps } from './notifications/cleanup';
 import { processBatchedNotifications } from './notifications/service';
 import { getProperty } from './config/properties';
 import { doGet as doGetHandler } from './web/handlers';
+import { eventRefsIn } from './actions/links';
+import { lookUpEvents, pressButton, reportAddonError } from './addon/message-card';
+import { errorCard, eventsCard, nothingCard, redraw, toastOnly } from './addon/cards';
 
 /** How long a calendar run waits for one already in progress before giving up. */
 const SCRIPT_LOCK_WAIT_MS = 5000;
@@ -72,6 +75,44 @@ function sendingNotifications<T>(run: () => T): T {
   } finally {
     processBatchedNotifications();
   }
+}
+
+/**
+ * Gmail add-on contextual trigger: fires on every opened message, so a message that links to no
+ * events costs one getBody and one regex.
+ */
+export function onGmailMessage(
+  e: GoogleAppsScript.Addons.EventObject
+): GoogleAppsScript.Card_Service.Card[] {
+  return sendingNotifications(() => {
+    try {
+      if (!e.gmail) {
+        return [nothingCard()];
+      }
+      GmailApp.setCurrentMessageAccessToken(e.gmail.accessToken);
+      const refs = eventRefsIn(GmailApp.getMessageById(e.gmail.messageId).getBody());
+      if (refs.length === 0) {
+        return [nothingCard()];
+      }
+      return [eventsCard(lookUpEvents(refs, createCapabilities()))];
+    } catch (error: unknown) {
+      return [errorCard(reportAddonError('onGmailMessage', error))];
+    }
+  });
+}
+
+/** Gmail add-on button callback (see BUTTON_CALLBACK). */
+export function onCardButton(
+  e: GoogleAppsScript.Addons.EventObject
+): GoogleAppsScript.Card_Service.ActionResponse {
+  return sendingNotifications(() => {
+    try {
+      const { rows, toast } = pressButton(e.commonEventObject.parameters, createCapabilities());
+      return redraw(rows, toast);
+    } catch (error: unknown) {
+      return toastOnly(reportAddonError('onCardButton', error));
+    }
+  });
 }
 
 // Export the cleanup function directly

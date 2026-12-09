@@ -13,6 +13,9 @@ export const URL_ACTIONS = [
   removeAlerts,
 ] as const satisfies readonly UrlAction[];
 
+/** URL actions the Gmail add-on offers as buttons on each event. */
+export const CARD_ACTIONS = [makeFree, makeBusy] as const satisfies readonly UrlAction[];
+
 const ACTION_REGISTRY = {
   [makeFree.kind]: makeFree.schema,
   [makeBusy.kind]: makeBusy.schema,
