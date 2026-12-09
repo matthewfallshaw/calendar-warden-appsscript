@@ -25,7 +25,6 @@
 ## Testing
 - Vitest with jsdom environment
 - Test helpers in `test/helpers/` (mocks.ts, factories.ts)
-- 127 tests across 10 test files
 
 ## Important Notes
 - GAS is synchronous — no async runtime, avoid async/await

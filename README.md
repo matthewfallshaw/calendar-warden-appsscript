@@ -1,88 +1,108 @@
-# calendar-warden-appsscript
+# Calendar Warden
 
-Automatically enforces calendar sharing rules by monitoring events and sending email notifications with one-click fixes when events aren't properly marked as free/busy
+A Google Apps Script that watches your Google Calendars and applies rules to upcoming events: make them free or busy, remove their alerts, copy them to other calendars, or email you about them. Notification emails let you fix an event with one click.
+
+## Acting on a notification
+
+Each notification email links to the events it is about. For each event you can:
+
+- click an action link (handled by the script's web app);
+- use the Gmail add-on's **Free** / **Busy** buttons, shown beside the open email;
+- apply the Gmail label `free-calendar-event` or `busy-calendar-event` to the email; `checkEmail` applies it and relabels the thread `calendar-event-made-free` / `calendar-event-made-busy`.
+
+Every change is recorded on the event, in a `[[ Calendar Warden actions: … ]]` block at the end of its description.
+
+## Setup
+
+1. `npm install`, then `clasp login`.
+2. Create an Apps Script project (`clasp create`, or reuse one) and put its `scriptId` in `.clasp.json`. For a separate development project, put its `scriptId` in `.clasp.dev.json` and use `npm run deploy:dev`; that project can't run Gmail-scoped code, because Google blocks those scopes on Apps Script's default Cloud project.
+3. `npm run deploy` (see [Deploying](#deploying)).
+4. In the Apps Script editor, **Deploy > New deployment > Web app**. Note the deployment ID and URL.
+5. **Project Settings > Script Properties**:
+   - `rules`: the rules JSON (see [Rules](#rules)).
+   - `defaultCalendar`: the calendar `checkCalendars` processes.
+   - `selfLink`: the web app URL from step 4. Action links in emails point here.
+6. **Triggers**: add installable triggers for the functions in `src/entry-points.ts`:
+   - `checkCalendars`: time-driven.
+   - `checkCalendarFromChangeEvent`: "From calendar, Calendar updated", one per calendar to watch.
+   - `checkEmail`: time-driven, if you use the Gmail labels.
+   - `clearOldNagTimestamps`: time-driven.
+7. **Gmail add-on**: **Deploy > Test deployments > Install**. The add-on then appears in Gmail's side panel.
+
+## Rules
+
+`rules` is a JSON array. Each rule has:
+
+- `name`: shown in notifications.
+- `calendarId`: a regex matched against the event's calendar ID.
+- `matcher`: `summaryRegex`, `descriptionRegex` and/or `transparency` (`"opaque"` = busy, `"transparent"` = free), combinable with `and`, `or` and `not`.
+- `actions`: applied in order. Kinds are `makeFree`, `makeBusy`, `removeAlerts`, `notify` and `sync`; each is defined, with its options, in `src/actions/`.
+- `continue` (optional): if `true`, later rules are also tried. Otherwise the first matching rule is the last.
+
+```json
+[
+  {
+    "name": "Handle reserved slots",
+    "calendarId": ".*",
+    "matcher": {
+      "descriptionRegex": "reserved (personal|work|board)"
+    },
+    "actions": [
+      {
+        "kind": "makeFree"
+      },
+      {
+        "kind": "sync",
+        "targetCalendars": ["personal@example.com", "work@example.com", "board@example.org"],
+        "summaryTemplate": "Reserved",
+        "descriptionTemplate": "",
+        "transparency": "opaque"
+      }
+    ],
+    "continue": false
+  },
+  {
+    "name": "Notify on blocking family events",
+    "calendarId": "family@example.com",
+    "matcher": {
+      "transparency": "opaque"
+    },
+    "actions": [
+      {
+        "kind": "notify",
+        "template": "<p>Event <strong>{{event.summary}}</strong> on {{calendar.name}} is blocking your time.</p>\n<p>{{action.makeFree.link}} if this shouldn't block your availability, or {{action.makeBusy.link}} to confirm it should.</p>",
+        "subject": "Family calendar: {{event.summary}} is blocking"
+      }
+    ],
+    "continue": true
+  }
+]
+```
+
+`target-rules.json` is a fuller example, checked by the test suite. Template placeholders are listed in `templateContext` (`src/actions/notify.ts`) and `buildSyncContext` (`src/actions/sync.ts`); an unknown placeholder is left in the text as written.
+
+Invalid rules are reported by email; the valid ones still run.
+
+## Deploying
+
+`npm run deploy` runs `npm run check`, bundles `src/` into `build/index.js`, and `clasp push`es it. Triggers and the test-deployed add-on run the pushed code at once.
+
+The web app serves a fixed version. Publish a new one by updating the existing deployment in place, so its URL (`selfLink`, and every link in past emails) keeps working:
+
+```sh
+clasp create-version "description"
+clasp update-deployment <deploymentId> -V <version>
+```
+
+`clasp list-deployments` shows the deployment ID.
 
 ## Development
 
-### Quick Start
-```bash
-npm install           # Install dependencies
-npm run check         # Comprehensive code quality checks
-clasp login           # One-time authentication
-npm run deploy        # Deploy to production
-npm run deploy:dev    # Deploy to development
-```
+`npm run check` runs lint, formatting, type checks, tests, the unused-export check and the TODO check. The other scripts are in `package.json`.
 
-📖 **See [DEPLOYMENT.md](./DEPLOYMENT.md) for multi-environment setup guide**
+## Limitations
 
-### Code Quality
-This project uses modern development tools:
-- **ESLint** for linting and error detection
-- **Prettier** for consistent code formatting  
-- **TypeScript** for type safety and compilation
-
-#### Commands
-```bash
-npm run check         # Comprehensive check: lint + format + type check
-npm run build         # Compile TypeScript
-npm run lint          # Check for linting issues
-npm run lint:fix      # Auto-fix linting issues
-npm run format        # Format code with Prettier
-npm run format:check  # Check formatting (no changes)
-npm run type-check    # TypeScript type checking only
-```
-
-#### VS Code Setup
-Install recommended extensions for the best development experience:
-- ESLint
-- Prettier - Code formatter
-- TypeScript
-
-All configuration is stored in project files (`.prettierrc`, `eslint.config.js`, `tsconfig.json`) - VS Code will automatically use these settings.
-
-## Use
-
-If events don't conform to your checks you'll get emails. The emails will contain action links that
-allow you to fix the broken-ness.
-
-## Config
-
-```sh
-clasp login
-clasp create
-clasp push
-clasp open
-```
-
-File > Project properties > Script properties > + Add row >
-
-    defaultCalendar: <default calendar to use>
-    selfLink: <https://script.google.com/macros/s/script id from `clasp open`/dev>
-
-### Calendar Rules
-
-To add or modify calendar rules:
-
-1. Go to the Google Apps Script editor for this project.
-2. Navigate to Project Settings > Script Properties.
-3. Add or update a property named `CALENDAR_RULES` with a JSON string of rules. Example:
-
-   ```json
-   [
-     {
-       "calendarId": "example@gmail.com",
-       "summaryRegex": "👾 MIRI",
-       "descriptionRegex": ".*",
-       "action": "makeFree"
-     }
-   ]
-   ```
-
-   - `calendarId`: The ID of the calendar to apply the rule to.
-   - `summaryRegex`: Regular expression to match against event summary. Leave empty to match any summary.
-   - `descriptionRegex`: Regular expression to match against event description. Leave empty to match any description.
-   - `action`: Either "makeFree" or "makeBusy".
-
-4. Save the changes.
-
-The script will validate the rules on each run and notify you via email if there are any issues.
+- Only a calendar's next 50 events are processed.
+- `sync` looks for an existing copy among the target calendar's next 50 events, so a busier target calendar can get duplicate copies.
+- `sync` never deletes a copy, even when its source is deleted or stops matching.
+- Recurring events are processed instance by instance, and `sync` copies each instance as its own event.

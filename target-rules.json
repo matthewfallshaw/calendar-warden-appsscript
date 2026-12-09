@@ -3,7 +3,7 @@
     "name": "Handle reserved slots",
     "calendarId": ".*",
     "matcher": {
-      "descriptionRegex": "reserved (personal|bellroy|miri)"
+      "descriptionRegex": "reserved (personal|work|board)"
     },
     "actions": [
       {
@@ -12,9 +12,9 @@
       {
         "kind": "sync",
         "targetCalendars": [
-          "matthew.fallshaw@gmail.com",
-          "matt@bellroy.com",
-          "matt@intelligence.org"
+          "personal@example.com",
+          "work@example.com",
+          "board@example.org"
         ],
         "summaryTemplate": "Reserved",
         "descriptionTemplate": "",
@@ -50,58 +50,58 @@
     "continue": true
   },
   {
-    "name": "Sync bellroy to miri",
-    "calendarId": "matt@bellroy.com",
+    "name": "Block work time on board calendar",
+    "calendarId": "work@example.com",
     "matcher": {
       "transparency": "opaque"
     },
     "actions": [
       {
         "kind": "sync",
-        "targetCalendars": ["matt@intelligence.org"],
-        "summaryTemplate": "Bellroy commitment",
+        "targetCalendars": ["board@example.org"],
+        "summaryTemplate": "Work commitment",
         "descriptionTemplate": ""
       }
     ]
   },
   {
-    "name": "Sync miri to bellroy",
-    "calendarId": "matt@intelligence.org",
+    "name": "Block board time on work calendar",
+    "calendarId": "board@example.org",
     "matcher": {
       "transparency": "opaque"
     },
     "actions": [
       {
         "kind": "sync",
-        "targetCalendars": ["matt@bellroy.com"],
-        "summaryTemplate": "MIRI commitment",
+        "targetCalendars": ["work@example.com"],
+        "summaryTemplate": "Board commitment",
         "descriptionTemplate": ""
       }
     ]
   },
   {
-    "name": "Copy bellroy & miri to personal",
-    "calendarId": "matt@bellroy.com|matt@intelligence.org",
+    "name": "Copy work and board events to personal",
+    "calendarId": "work@example.com|board@example.org",
     "matcher": {
       "transparency": "opaque"
     },
     "actions": [
       {
         "kind": "sync",
-        "targetCalendars": ["matthew.fallshaw@gmail.com"]
+        "targetCalendars": ["personal@example.com"]
       }
     ]
   },
   {
     "name": "Block personal on work calendars",
-    "calendarId": "matthew.fallshaw@gmail.com",
+    "calendarId": "personal@example.com",
     "matcher": {
       "transparency": "opaque"
     },
     "actions": [
       {
         "kind": "sync",
-        "targetCalendars": ["matt@bellroy.com", "matt@intelligence.org"],
+        "targetCalendars": ["work@example.com", "board@example.org"],
         "summaryTemplate": "personal commitment",
         "descriptionTemplate": ""
       }
@@ -109,7 +109,7 @@
   },
   {
     "name": "Notify on blocking family events",
-    "calendarId": "fallabria@gmail.com",
+    "calendarId": "family@example.com",
     "matcher": {
       "transparency": "opaque"
     },

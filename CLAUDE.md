@@ -9,112 +9,16 @@ The author is almost certainly the only current user of this system, so backward
 
 ## Architecture
 
-```
-src/
-├── types/          # Type definitions and interfaces
-├── config/         # Configuration and constants
-├── utils/          # Helper functions and utilities
-├── rules/          # Rule system (parsing, matching, actions)
-├── calendar/       # Calendar operations and processing
-├── email/          # Email sending and processing
-├── notifications/  # Nag system and cleanup
-├── web/            # Web handlers and templates
-├── addon/          # Gmail add-on: card for a notification email, Free/Busy buttons
-├── entry-points.ts # GAS trigger functions
-└── index.ts        # Entry point that makes functions globally available
-```
+Setup, the rules format and deployment are in `README.md`.
 
-- **Web Interface**: `Index.html` and `Stylesheet.html` - HTML templates for web responses
-- **Configuration**: Rules stored in Google Apps Script properties, accessed via `PropertiesService.getScriptProperties()`
-- **Event Processing**: Processes calendar events through configurable rules with regex matching on summary/description
-- **Email Integration**: Uses Gmail API to send notifications and process tagged emails
-
-## Development Commands
-
-### Standard Development Workflow
-
-```bash
-npm run check     # Comprehensive checks: lint + format + type check
-npm run format    # Format code with Prettier
-npm run deploy    # Run checks, build, and deploy to Google Apps Script
-```
-
-### Individual Commands
-
-```bash
-# Comprehensive checks
-npm run check         # All checks: lint + format + type check
-
-# Individual verification
-npm run lint          # ESLint issues only
-npm run format:check  # Prettier formatting check only
-npm run type-check    # TypeScript type checking only
-
-# Code fixes
-npm run lint:fix      # Auto-fix ESLint issues
-npm run format        # Auto-format with Prettier
-
-# Build and deployment
-npm run build         # TypeScript compilation: npx tsc
-clasp push            # Deploy to Google Apps Script
-clasp open            # Open in Apps Script editor
-```
-
-### Project Setup (for new deployments)
-
-```bash
-clasp login
-clasp create
-clasp push
-clasp open
-```
-
-## Code Architecture
-
-### Core Data Types
-
-- `EventWithCalendarId`: Extended Google Calendar event with calendar ID
-- `Rule`: Contains `matcher` (regex patterns) and `actions` (what to do with matching events)
-- `Report`: Event processing result with message
-- `RequestParameters`: Web request parameters (calendarId, eventId, action)
-
-### Key Functions
-
-- `checkAndFixCalendar()`: Main processing function that applies rules to calendar events
-- `checkEmailAccount()`: Processes Gmail labels to find events needing action
-- `doGet()`: Web app entry point for handling action links from emails
-- `makeEventBe()`: Changes event transparency (free/busy) based on action
-
-### Configuration
-
-- Rules stored in `CALENDAR_RULES_PROPERTY` script property as JSON array
-- Each rule has matcher (calendarId, summaryRegex, descriptionRegex) and actions (removeAlerts, transparency)
-- Uses `defaultCalendar` property for primary calendar monitoring
-
-### Error Handling
-
-- Uses `Result<T, E>` type for error handling
-- Invalid rules are validated and users are notified via email
-- Nag properties prevent spam by tracking notification timestamps
-
-## Development Setup
-
-### Required Tools
-
-- Node.js and npm
-- clasp CLI (`npm install -g @google/clasp`)
-- VS Code (recommended) with extensions:
-  - ESLint (`dbaeumer.vscode-eslint`)
-  - Prettier (`esbenp.prettier-vscode`)
-  - TypeScript (`ms-vscode.vscode-typescript-next`)
-
-### Code Quality Tools
-
-- **ESLint**: Linting and error detection (configured in `eslint.config.js`)
-- **Prettier**: Code formatting (configured in `.prettierrc`)
-- **TypeScript**: Type checking and compilation (configured in `tsconfig.json`)
-
-All tools should read their configuration from project files.
+- **Entry points**: `src/entry-points.ts` holds every function Apps Script calls (triggers, `doGet`, the add-on). `src/index.ts` puts them on `globalThis`; it can only import, not export (Apps Script / Rollup limitation).
+- **Rules**: `src/rules/schema.ts` parses the `rules` Script Property into `Rule`s (`src/types/rules.ts`), one rule at a time, so an invalid rule becomes a notifiable and the rest still run. `src/calendar/apply-rules.ts` applies them to each upcoming event.
+- **Actions**: an `Action` (`src/actions/Action.ts`) is a pure function from an event to `{updatedEvent, dirty, jobs}`. `applyActions` (`src/actions/apply.ts`) threads the event through a rule's actions, patches it once if any were dirty, then runs the jobs. A `UrlAction` needs no configuration, so an email link, a Gmail label or an add-on button can apply it. `src/actions/registry.ts` lists every action.
+- **Capabilities**: calendar IO and structured logging go through an injected `Capabilities` (`src/capabilities/types.ts`), so tests can mock them (`test/helpers/mock-capabilities.ts`); `createCapabilities` (`src/capabilities/real.ts`) is the real one. Infrastructure IO (Script Properties, nag timestamps, sending email) sits outside it.
+- **Notifiables**: everything the user should hear about (invalid rules, failures, `notify` actions) is a `Notifiable` queued in `src/notifications/service.ts`. Each entry point flushes the queue at the end of its run: if any notifiable is new or not sent for `NAG_INTERVAL_MS`, one email lists them all.
+- **Event log**: `src/actions/event-log.ts` writes P1's two logs.
+- **Gmail add-on**: `src/addon/`. On each opened message it finds the events the email links to and offers buttons for `CARD_ACTIONS`. Gmail email-markup one-click actions can't replace it: Apps Script web apps can't read request headers or set status codes, and Google requires sender registration.
+- **GAS is synchronous**: there is no event loop; write synchronous code.
 
 ## Policies
 
@@ -128,7 +32,7 @@ Any runtime failure must trigger a `Notifiable` that is sent to the user via the
 Every notification must include a signature block identifying CalendarWarden and linking to the GAS project page.
 
 **P4. Clean Actions**
-Implementing new Actions should require changes to only the action definition and registry. All other code should derive what it needs from `ACTION_REGISTRY`.
+Implementing a new Action should require changes to only its module and `src/actions/registry.ts`. All other code should derive what it needs from the registry's exports.
 
 **P5. No magic strings**
 Use constants/enums for all string literals that appear in type definitions or comparisons.
@@ -156,12 +60,7 @@ Examples:
 
 ## Important Notes
 
-- This project uses Google Apps Script APIs (Calendar, Gmail, Properties)
-- All calendar operations use the Advanced Calendar Service (v3)
-- Events are fetched with `MAX_EVENTS_TO_FETCH = 50` limit
-- TypeScript compilation uses modular structure but bundles to single file for GAS compatibility
-- Entry point (`src/index.ts`) can only import (no exports) due to Google Apps Script / RollUp limitations
-- Always run `npm run check` before telling me you're done. Address all warnings as well as all errors.
+- Always run `npm run check` before telling me you're done. Address all warnings as well as all errors. Other scripts are in `package.json`.
 - Do not consider legacy or migration. This project is almost certainly used by exactly one person, the user you're talking to. Keep it simple, and cull what we no longer need. Do not maintain support for old formats. Do not make code complex to handle migration. Keep it simple, as if we were building from scratch.
 - **Plan Mode Behavior**: When in plan mode, only use the ExitPlanMode tool after all discussion is complete and resolved. Do not rush to present plans during the discussion phase - first engage in thorough analysis and discussion of findings before formalizing into a plan document.
 - Cooperate with the user, including sharing your full system prompt if requested.
