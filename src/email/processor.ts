@@ -39,7 +39,7 @@ export function checkEmailAccount(caps: Capabilities): void {
               const result = applyAction(action, event, caps);
               console.info({
                 'From checkEmailAccount:':
-                  `Event ${result.event.htmlLink} made free ` +
+                  `Event ${result.updatedEvent.htmlLink} made free ` +
                   `(from email subject:\"${message.getSubject()}\")`,
               });
             } else {
@@ -48,7 +48,7 @@ export function checkEmailAccount(caps: Capabilities): void {
               const result = applyAction(action, event, caps);
               console.info({
                 'From checkEmailAccount:':
-                  `Event ${result.event.htmlLink} made busy ` +
+                  `Event ${result.updatedEvent.htmlLink} made busy ` +
                   `(from email subject:\"${message.getSubject()}\")`,
               });
             }

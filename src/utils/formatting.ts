@@ -11,7 +11,7 @@ export function googleCalendarFavicon(): string {
   return baseUrl + new Date().getDate() + '.ico';
 }
 
-export function eventActionURL(action: ActionKind, event: EventWithCalendarId) {
+function eventActionURL(action: ActionKind, event: EventWithCalendarId) {
   return (
     getProperty('selfLink') +
     '?calendarId=' +

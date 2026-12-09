@@ -634,25 +634,27 @@ See `refactoring_plan_future_work.md`.
 - Notifiable type uses `kind` field with `NOTIFIABLE_KIND` constants (P5 compliance)
 - 127 tests passing, `npm run check` green
 
-### Current Action Interface (intermediate state)
+### Current Action Interface
 
-The current `Action` interface uses `transform` + `sideEffect`, not the target Job pattern:
+`Action` is a function type: `(event: EventWithCalendarId) => ActionResult`
 
 ```ts
-interface Action {
-  kind: string;
-  transform: (event: EventWithCalendarId) => EventWithCalendarId;
-  sideEffect?: (event: EventWithCalendarId, caps: Capabilities) => void;
-  eventLogTemplate: (event: EventWithCalendarId) => string;
-  templateGenerators?: (event: EventWithCalendarId) => Record<string, string>;
-}
+type ActionResult = {
+  updatedEvent: EventWithCalendarId;
+  dirty: boolean;
+  jobs: Job[];
+};
+
+type Job = {
+  label: string;
+  run: (caps: Capabilities) => void;
+};
 ```
 
-`applyAction(action, event, caps)` orchestrates: transform → log if changed → patch if changed → sideEffect. The sync action's IO (find/create/update in target calendar) lives in `sideEffect`, using `caps` for all calendar operations.
+`applyAction(action, event, caps)` calls the action, patches if dirty, runs jobs. Simple actions handle their own logging via `addEventLog` when dirty.
 
 ### What's Missing
 
-- **Job Abstraction** — Actions use `transform()` + `sideEffect()` pattern, not Jobs
 - **Runner Pattern** — No centralized `processEvent()` function
 
 ---
@@ -665,38 +667,13 @@ All calendar IO now flows through `caps: Capabilities`. Tests use `createMockCap
 
 ---
 
-### Phase 3: Introduce Job Abstraction ⬅️ START HERE
+### Phase 3: Introduce Job Abstraction ✅ DONE
 
-**Goal:** Actions return `ActionResult` with jobs instead of using `sideEffect()`.
-
-This replaces the current `transform` + `sideEffect` pattern (see §14 "Current Action Interface") with the target `Action → ActionResult { updatedEvent, jobs }` pattern (see §4.1).
-
-**Tasks:**
-
-1. Define `Job`, `ActionResult` (with `dirty` flag), and `Action` function type (see §4.1)
-2. Update simple actions (makeFree, makeBusy, removeAlerts): transform + `addEventLog` + set `dirty: true`, or return unchanged with `dirty: false`
-3. Update notify action: `dirty: false`, one notification job
-4. Update sync action: `dirty: false`, pure desired-state computation + reconcile jobs (see §9)
-5. Update `applyAction()`: thread `updatedEvent`, persist if `dirty`, run jobs
-6. Write tests for job execution
-
-**Migration order:** makeFree → makeBusy → removeAlerts → notify → sync.
-
-**`applyAction` after migration:**
-
-1. Call `action(event)` → `{ updatedEvent, dirty, jobs }`
-2. If `dirty`, `caps.calendar.patch(updatedEvent)`
-3. Execute each `job.run(caps)`
-
-(The Runner in §4.2 batches: one patch per rule instead of per action.)
-
-**Delete after migration:** `Action` interface (replaced by function type), `eventLogTemplate` and `templateGenerators` properties, `deepEqual`, logging orchestration inside current `applyAction`. Keep `addEventLog`, `updateDescriptionLogBlock` in utils.
-
-**Success criteria:** All actions return `ActionResult`; `Action` is a function type; `applyAction` is ~5 lines
+All actions return `ActionResult { updatedEvent, dirty, jobs }`. `Action` is a function type. `applyAction` is ~5 lines. `deepEqual`, `eventLogTemplate`, `templateGenerators`, and the old `Action` interface are removed. Each action handles its own logging via `addEventLog`.
 
 ---
 
-### Phase 4: Implement Runner
+### Phase 4: Implement Runner ⬅️ START HERE
 
 **Goal:** Centralize event processing logic
 

@@ -32,24 +32,19 @@ export const syncSchema: ActionSchemaType = z
     eventLogTemplate: z.string().optional(),
   })
   .transform(
-    (invocation): Action => ({
-      kind: ACTION_KIND,
-      transform: (event: EventWithCalendarId) => event, // Sync doesn't modify source event
-      sideEffect: (event: EventWithCalendarId, caps: Capabilities) => {
-        /* TODO: Consider events with guests (or events for which I am a guest). Guests should not
-           be sync'd, but the guest list should be added to the sync'd event description as an
-           extension of the log block.
-        */
-        syncEventToCalendar(caps, event, invocation);
-      },
-      eventLogTemplate: (event: EventWithCalendarId) => {
-        if (invocation.eventLogTemplate) {
-          const context = buildSyncContext(event, invocation);
-          return processTemplate(invocation.eventLogTemplate, context);
-        }
-        return `synced to ${invocation.targetCalendarId}`;
-      },
-    })
+    (invocation): Action =>
+      (sourceEvent: EventWithCalendarId) => ({
+        updatedEvent: sourceEvent,
+        dirty: false,
+        jobs: [
+          {
+            label: ACTION_KIND,
+            run: (caps: Capabilities) => {
+              syncEventToCalendar(caps, sourceEvent, invocation);
+            },
+          },
+        ],
+      })
   );
 
 /**

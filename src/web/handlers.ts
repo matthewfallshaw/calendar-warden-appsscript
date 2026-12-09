@@ -19,6 +19,13 @@ function isValidAction(action: string): action is ActionKind {
   return Object.values(ACTION_KIND).includes(action as ActionKind);
 }
 
+/** Human-readable messages for simple actions applied via doGet */
+const SIMPLE_ACTION_MESSAGES: Record<string, string> = {
+  makeFree: 'made <em>Free</em>',
+  makeBusy: 'made <em>Busy</em>',
+  removeAlerts: 'alerts removed',
+};
+
 export function responseInvalidParams(request: Request): GoogleAppsScript.HTML.HtmlOutput {
   let message = '<p>Missing parameters:</p>\n<ol>\n';
   if (!request.parameter.calendarId) {
@@ -100,8 +107,8 @@ export function doGet(request: Request, caps: Capabilities): GoogleAppsScript.HT
     // Create and apply the action
     const action = createSimpleAction(params.action);
     const result = applyAction(action, event, caps);
-    const report = { event: result.event, message: action.eventLogTemplate(result.event) };
-    return responseSuccess(report);
+    const message = SIMPLE_ACTION_MESSAGES[params.action] || params.action;
+    return responseSuccess({ event: result.updatedEvent, message });
   } catch (err: unknown) {
     return responseError(request, event, err);
   }

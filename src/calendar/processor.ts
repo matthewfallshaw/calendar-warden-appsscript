@@ -39,7 +39,7 @@ export function checkAndFixCalendar(calendarId: string, caps: Capabilities): Eve
         // Apply each action in sequence
         for (const action of rule.actions) {
           const result = applyAction(action, currentEvent, caps);
-          currentEvent = result.event;
+          currentEvent = result.updatedEvent;
         }
 
         // If continue is false or not set, stop processing additional rules

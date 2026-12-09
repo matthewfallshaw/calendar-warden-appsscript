@@ -2,35 +2,26 @@ import { z } from 'zod';
 import type { Action, ActionSchemaType } from './Action';
 import type { EventWithCalendarId } from '../types';
 import { TRANSPARENCY } from '../types/rules';
-import { eventActionLink, eventActionURL } from '../utils/formatting';
+import { addEventLog } from './utils';
 
 const ACTION_KIND = 'makeBusy' as const;
 
 export const makeBusySchema: ActionSchemaType = z.literal(ACTION_KIND).transform(
-  (): Action => ({
-    kind: ACTION_KIND,
-    transform: (event: EventWithCalendarId) => {
-      if (event.transparency === TRANSPARENCY.opaque && event.description?.includes('[busy]')) {
-        return event; // Already busy and tagged
-      }
+  (): Action => (event: EventWithCalendarId) => {
+    if (event.transparency === TRANSPARENCY.opaque && event.description?.includes('[busy]')) {
+      return { updatedEvent: event, dirty: false, jobs: [] };
+    }
 
-      let transformed = { ...event, transparency: TRANSPARENCY.opaque };
+    let transformed: EventWithCalendarId = { ...event, transparency: TRANSPARENCY.opaque };
 
-      // Add [busy] tag if not present
-      if (transformed.description && transformed.description.includes('[busy]')) {
-        // Tag already present, no need to add it
-      } else {
-        transformed.description = transformed.description
-          ? transformed.description + '\n[busy]'
-          : '[busy]';
-      }
+    if (!transformed.description?.includes('[busy]')) {
+      transformed = {
+        ...transformed,
+        description: transformed.description ? transformed.description + '\n[busy]' : '[busy]',
+      };
+    }
 
-      return transformed;
-    },
-    eventLogTemplate: () => 'made busy',
-    templateGenerators: (event: EventWithCalendarId) => ({
-      [`action.${ACTION_KIND}.link`]: eventActionLink(ACTION_KIND, event),
-      [`action.${ACTION_KIND}.url`]: eventActionURL(ACTION_KIND, event),
-    }),
-  })
+    const logged = addEventLog(transformed, 'made busy');
+    return { updatedEvent: logged, dirty: true, jobs: [] };
+  }
 );
