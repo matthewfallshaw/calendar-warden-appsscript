@@ -40,7 +40,7 @@ function isNotFound(error: unknown): boolean {
 
 /** The event, or null if Calendar has no such event. Other API errors throw. */
 export function getCalendarEvent(calendarId: string, eventId: string): EventWithCalendarId | null {
-  const es = Calendar.Events as GoogleAppsScript.Calendar.Collection.EventsCollection;
+  const es = Calendar!.Events as GoogleAppsScript.Calendar.Collection.EventsCollection;
   let gEvent: GoogleAppsScript.Calendar.Schema.Event;
   try {
     gEvent = es.get(calendarId, eventId);
@@ -55,7 +55,7 @@ export function getCalendarEvent(calendarId: string, eventId: string): EventWith
 }
 
 function listCalendarEvents(calendarId: string): EventWithCalendarId[] {
-  const es = Calendar.Events as GoogleAppsScript.Calendar.Collection.EventsCollection;
+  const es = Calendar!.Events as GoogleAppsScript.Calendar.Collection.EventsCollection;
   const gEvents = es.list(calendarId, {
     maxResults: MAX_EVENTS_TO_FETCH,
     orderBy: 'startTime',
@@ -103,7 +103,7 @@ export function patchCalendarEvent(
   read: EventWithCalendarId,
   updated: EventWithCalendarId
 ): EventWithCalendarId {
-  const es = Calendar.Events as GoogleAppsScript.Calendar.Collection.EventsCollection;
+  const es = Calendar!.Events as GoogleAppsScript.Calendar.Collection.EventsCollection;
   const changes = eventChanges(read, updated);
   const result = withCalendarId(read.calendarId, es.patch(changes, read.calendarId, read.id));
   console.log(`event: ${read.id} patched: ${Object.keys(changes).join(', ')}`);

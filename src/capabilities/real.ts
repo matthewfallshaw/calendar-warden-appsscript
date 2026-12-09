@@ -17,7 +17,7 @@ export function createCapabilities(): Capabilities {
       },
 
       insert: (event: EventWithCalendarId, calendarId: string): EventWithCalendarId => {
-        const es = Calendar.Events as GoogleAppsScript.Calendar.Collection.EventsCollection;
+        const es = Calendar!.Events as GoogleAppsScript.Calendar.Collection.EventsCollection;
         const created = es.insert(event, calendarId, { sendUpdates: 'none' });
         if (!created || typeof created.id !== 'string') {
           throw new Error(`Failed to insert event into ${calendarId}`);
@@ -35,8 +35,8 @@ export function createCapabilities(): Capabilities {
 
       nameOf: (calendarId: string): string => {
         try {
-          const cal =
-            Calendar.Calendars as GoogleAppsScript.Calendar.Collection.CalendarsCollection;
+          const cal = Calendar!
+            .Calendars as GoogleAppsScript.Calendar.Collection.CalendarsCollection;
           return cal.get(calendarId).summary || calendarId;
         } catch {
           return calendarId;
