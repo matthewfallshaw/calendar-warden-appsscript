@@ -1,5 +1,5 @@
 import type { Capabilities } from '../capabilities';
-import { addNotification, processBatchedNotifications } from '../notifications/service';
+import { addNotification } from '../notifications/service';
 import { getRulesFromProperties } from '../rules/storage';
 import type { EventWithCalendarId } from '../types';
 import { NOTIFIABLE_KIND } from '../types/rules';
@@ -32,9 +32,6 @@ export function checkAndFixCalendar(calendarId: string, caps: Capabilities): Eve
   });
 
   console.log(`checkAndFixCalendar: processed ${processedEvents.length} events`);
-
-  // Process any batched notifications at the end of the run
-  processBatchedNotifications();
 
   // Return all processed events - notification handling is now done through rule actions
   return processedEvents;

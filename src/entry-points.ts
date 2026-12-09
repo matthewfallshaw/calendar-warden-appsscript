@@ -3,6 +3,7 @@ import { createCapabilities } from './capabilities';
 import { checkAndFixCalendar } from './calendar/processor';
 import { checkEmailAccount } from './email/processor';
 import { clearOldNagTimestamps } from './notifications/cleanup';
+import { processBatchedNotifications } from './notifications/service';
 import { getProperty } from './config/properties';
 import { doGet as doGetHandler } from './web/handlers';
 
@@ -10,8 +11,9 @@ import { doGet as doGetHandler } from './web/handlers';
  * checkCalendars
  */
 export function checkCalendars(): void {
-  const caps = createCapabilities();
-  checkAndFixCalendar(getProperty('defaultCalendar'), caps);
+  sendingNotifications(() => {
+    checkAndFixCalendar(getProperty('defaultCalendar'), createCapabilities());
+  });
 }
 
 /**
@@ -20,25 +22,32 @@ export function checkCalendars(): void {
 export function checkCalendarFromChangeEvent(
   data: GoogleAppsScript.Events.CalendarEventUpdated
 ): EventWithCalendarId[] {
-  const caps = createCapabilities();
-  const calendarId = data.calendarId;
-  return checkAndFixCalendar(calendarId, caps);
+  return sendingNotifications(() => checkAndFixCalendar(data.calendarId, createCapabilities()));
 }
 
 /**
  * checkEmail
  */
 export function checkEmail(): void {
-  const caps = createCapabilities();
-  checkEmailAccount(caps);
+  sendingNotifications(() => checkEmailAccount(createCapabilities()));
 }
 
 /**
  * Web App server. Handle GET requests (from links in generated emails).
  */
 export function doGet(request: GoogleAppsScript.Events.DoGet): GoogleAppsScript.HTML.HtmlOutput {
-  const caps = createCapabilities();
-  return doGetHandler(request as unknown as Request, caps);
+  return sendingNotifications(() =>
+    doGetHandler(request as unknown as Request, createCapabilities())
+  );
+}
+
+/** Run, then send the notifications it queued, even if it failed (P2). */
+function sendingNotifications<T>(run: () => T): T {
+  try {
+    return run();
+  } finally {
+    processBatchedNotifications();
+  }
 }
 
 // Export the cleanup function directly
