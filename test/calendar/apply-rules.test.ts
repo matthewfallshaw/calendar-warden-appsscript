@@ -4,6 +4,7 @@ import { StringToRulesSchema } from '../../src/rules/schema';
 import type { EventWithCalendarId, Rule } from '../../src/types';
 import { createMockEvent } from '../helpers/factories';
 import { createMockCapabilities } from '../helpers/mock-capabilities';
+import { addNotification } from '../../src/notifications/service';
 
 vi.mock('../../src/notifications/service', () => ({ addNotification: vi.fn() }));
 
@@ -113,5 +114,33 @@ describe('applyRules', () => {
     );
 
     expect(caps.calendar.patch).not.toHaveBeenCalled();
+  });
+
+  describe('the nag rule: busy events must be marked [busy]', () => {
+    const nag = () =>
+      rules([
+        {
+          name: 'Nag',
+          calendarId: '.*',
+          matcher: {
+            and: [{ transparency: 'opaque' }, { not: { descriptionRegex: '\\[busy\\]' } }],
+          },
+          actions: [{ kind: 'notify', template: '{{event.link}}' }],
+        },
+      ]);
+
+    it.each([
+      ['omitted (opaque) transparency, no tag', undefined, 'Lunch', 1],
+      ['opaque, no description', 'opaque', undefined, 1],
+      ['opaque, tagged [busy]', 'opaque', 'Lunch\n[busy]', 0],
+      ['transparent', 'transparent', 'Lunch', 0],
+    ])('%s → %i notifications', (_case, transparency, description, expected) => {
+      const target = createMockEvent({ transparency, description });
+
+      applyRules(target, nag(), caps);
+
+      expect(addNotification).toHaveBeenCalledTimes(expected);
+      expect(caps.calendar.patch).not.toHaveBeenCalled();
+    });
   });
 });
