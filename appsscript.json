@@ -39,7 +39,7 @@
   "addOns": {
     "common": {
       "name": "Calendar Warden",
-      "logoUrl": "https://www.gstatic.com/images/icons/material/system/1x/event_black_48dp.png"
+      "logoUrl": "https://www.gstatic.com/images/icons/material/system/2x/verified_user_black_48dp.png"
     },
     "gmail": {
       "contextualTriggers": [
