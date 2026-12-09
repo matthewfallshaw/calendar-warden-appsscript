@@ -1,4 +1,19 @@
+# Clasp credentials and project configs
 .clasprc.json
-creds.json
-node_modules/
 .clasp.json
+.clasp.dev.json
+
+# Other sensitive files
+creds.json
+
+# Build artifacts
+node_modules/
+build/
+ignore/
+
+# Generated TypeScript files (root only, not in build/)
+/*.d.ts
+/*.d.ts.map
+/*.js
+!eslint.config.*
+!rollup.config.js

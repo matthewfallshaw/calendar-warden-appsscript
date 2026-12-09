@@ -1,0 +1,56 @@
+import type { Capabilities } from '../capabilities';
+import { GmailTags } from '../config/constants';
+import { applyActions } from '../actions/apply';
+import { makeBusy } from '../actions/make-busy';
+import { makeFree } from '../actions/make-free';
+import { eventRefsIn } from '../actions/links';
+
+/**
+ * Check email account for flagged events.
+ */
+export function checkEmailAccount(caps: Capabilities): void {
+  [GmailTags.MakeFree, GmailTags.MakeBusy].map((tag) => {
+    // Search for events with TAG_MAKE_FREE or TAG_MAKE_BUSY
+    let label = GmailApp.getUserLabelByName(tag);
+    if (!label) {
+      label = GmailApp.createLabel(tag);
+    }
+    const threads = label.getThreads();
+    if (!threads || threads.length === 0) {
+      return false;
+    }
+    const tagDone = tag === GmailTags.MakeFree ? GmailTags.MadeFree : GmailTags.MadeBusy;
+    const labelDone = GmailApp.getUserLabelByName(tagDone) || GmailApp.createLabel(tagDone);
+    // for all threads
+    threads.map((thread) => {
+      thread.getMessages().map((message) => {
+        eventRefsIn(message.getBody()).forEach(({ calendarId, eventId }) => {
+          const event = caps.calendar.get(calendarId, eventId);
+          // make free or busy and replace with TAG_MADE_FREE|BUSY label
+          if (event) {
+            if (tag === GmailTags.MakeFree) {
+              console.log(`email: processing TAG_MAKE_FREE for event ${eventId}`);
+              const updated = applyActions([makeFree.action], event, caps);
+              console.info({
+                'From checkEmailAccount:':
+                  `Event ${updated.htmlLink} made free ` +
+                  `(from email subject:\"${message.getSubject()}\")`,
+              });
+            } else {
+              console.log(`email: processing TAG_MAKE_BUSY for event ${eventId}`);
+              const updated = applyActions([makeBusy.action], event, caps);
+              console.info({
+                'From checkEmailAccount:':
+                  `Event ${updated.htmlLink} made busy ` +
+                  `(from email subject:\"${message.getSubject()}\")`,
+              });
+            }
+          }
+        });
+      });
+      labelDone.addToThread(thread);
+      label.removeFromThread(thread);
+    });
+    return true;
+  });
+}

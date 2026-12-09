@@ -1,0 +1,315 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { NOTIFIABLE_KIND } from '../../src/types/rules';
+import type { Notifiable } from '../../src/types';
+import { NAG_PROPERTY_PREFIX } from '../../src/config/constants';
+
+// Mock IO boundaries
+vi.mock('../../src/email/sender', () => ({
+  sendEmail: vi.fn(),
+}));
+
+function createNotifiable(overrides: Partial<Notifiable> = {}): Notifiable {
+  return {
+    kind: NOTIFIABLE_KIND.eventNotification,
+    id: `notif-${Math.random().toString(36).slice(2)}`,
+    message: 'Test notification',
+    timestamp: new Date(),
+    ...overrides,
+  };
+}
+
+/**
+ * Create a mock PropertiesService backed by an in-memory store.
+ * All calls to getScriptProperties() return the SAME object so
+ * reads and writes within a single processBatchedNotifications()
+ * call share state.
+ */
+function installMockProperties(initial: Record<string, string> = {}) {
+  const store: Record<string, string> = { ...initial };
+  const props = {
+    getProperty: vi.fn((key: string) => store[key] ?? null),
+    setProperty: vi.fn((key: string, value: string) => {
+      store[key] = value;
+    }),
+    getProperties: vi.fn(() => ({ ...store })),
+    deleteProperty: vi.fn((key: string) => {
+      delete store[key];
+    }),
+    setProperties: vi.fn(),
+  } as unknown as GoogleAppsScript.Properties.Properties;
+
+  global.PropertiesService = {
+    getScriptProperties: vi.fn(() => props),
+  } as unknown as GoogleAppsScript.Properties.PropertiesService;
+
+  return props;
+}
+
+describe('notification service', () => {
+  // Use resetModules + dynamic imports so each test gets a fresh
+  // pendingNotifications queue (module-level state).
+  beforeEach(() => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    installMockProperties();
+  });
+
+  async function loadService() {
+    const service = await import('../../src/notifications/service');
+    const sender = await import('../../src/email/sender');
+    return {
+      addNotification: service.addNotification,
+      processBatchedNotifications: service.processBatchedNotifications,
+      sendEmail: vi.mocked(sender.sendEmail),
+    };
+  }
+
+  describe('batching basics', () => {
+    it('sends nothing when there are no pending notifications', async () => {
+      const { processBatchedNotifications, sendEmail } = await loadService();
+
+      processBatchedNotifications();
+
+      expect(sendEmail).not.toHaveBeenCalled();
+    });
+
+    it('sends a single notification', async () => {
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+      const notif = createNotifiable({ message: 'something happened' });
+
+      addNotification(notif);
+      processBatchedNotifications();
+
+      expect(sendEmail).toHaveBeenCalledOnce();
+      const body = sendEmail.mock.calls[0][0];
+      expect(body).toContain('something happened');
+    });
+
+    it('groups multiple notifications into a single email', async () => {
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+
+      addNotification(createNotifiable({ message: 'first issue' }));
+      addNotification(createNotifiable({ message: 'second issue' }));
+      processBatchedNotifications();
+
+      expect(sendEmail).toHaveBeenCalledOnce();
+      const body = sendEmail.mock.calls[0][0];
+      expect(body).toContain('first issue');
+      expect(body).toContain('second issue');
+    });
+  });
+
+  describe('nag interval suppression', () => {
+    it('skips sending when all notifications were recently nagged', async () => {
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+      const notif = createNotifiable({ id: 'recent-one' });
+
+      // Mark as recently nagged (just now)
+      installMockProperties({ [`${NAG_PROPERTY_PREFIX}recent-one`]: Date.now().toString() });
+
+      addNotification(notif);
+      processBatchedNotifications();
+
+      expect(sendEmail).not.toHaveBeenCalled();
+    });
+
+    it('sends when notification is past the nag interval', async () => {
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+      const notif = createNotifiable({ id: 'old-one' });
+
+      // Mark as nagged >24h ago
+      const over24hAgo = Date.now() - 25 * 60 * 60 * 1000;
+      installMockProperties({ [`${NAG_PROPERTY_PREFIX}old-one`]: over24hAgo.toString() });
+
+      addNotification(notif);
+      processBatchedNotifications();
+
+      expect(sendEmail).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('statement view (Phase 1.2 bug fix)', () => {
+    it('includes ALL notifications when ANY needs sending', async () => {
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+
+      const recentlyNagged = createNotifiable({ id: 'recent', message: 'recent issue' });
+      const brandNew = createNotifiable({ id: 'new', message: 'new issue' });
+
+      // 'recent' was nagged just now, 'new' has never been nagged
+      installMockProperties({ [`${NAG_PROPERTY_PREFIX}recent`]: Date.now().toString() });
+
+      addNotification(recentlyNagged);
+      addNotification(brandNew);
+      processBatchedNotifications();
+
+      expect(sendEmail).toHaveBeenCalledOnce();
+      const body = sendEmail.mock.calls[0][0];
+      // The bug: current code only includes 'new issue', not 'recent issue'
+      expect(body).toContain('new issue');
+      expect(body).toContain('recent issue');
+    });
+
+    it('updates nag timestamps for ALL notifications, not just triggered ones', async () => {
+      const { addNotification, processBatchedNotifications } = await loadService();
+
+      const recentlyNagged = createNotifiable({ id: 'recent', message: 'recent issue' });
+      const brandNew = createNotifiable({ id: 'new', message: 'new issue' });
+
+      const props = installMockProperties({
+        [`${NAG_PROPERTY_PREFIX}recent`]: Date.now().toString(),
+      });
+
+      addNotification(recentlyNagged);
+      addNotification(brandNew);
+      processBatchedNotifications();
+
+      // Both should have their timestamps updated
+      expect(props.setProperty).toHaveBeenCalledWith(
+        `${NAG_PROPERTY_PREFIX}recent`,
+        expect.any(String)
+      );
+      expect(props.setProperty).toHaveBeenCalledWith(
+        `${NAG_PROPERTY_PREFIX}new`,
+        expect.any(String)
+      );
+    });
+  });
+
+  describe('email formatting', () => {
+    it('groups notifications by type with section headers', async () => {
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+
+      addNotification(
+        createNotifiable({ kind: NOTIFIABLE_KIND.jsonParseError, message: 'bad json' })
+      );
+      addNotification(
+        createNotifiable({
+          kind: NOTIFIABLE_KIND.eventNotification,
+          message: 'event needs attention',
+        })
+      );
+      processBatchedNotifications();
+
+      expect(sendEmail).toHaveBeenCalledOnce();
+      const body = sendEmail.mock.calls[0][0];
+      expect(body).toContain('Configuration Errors');
+      expect(body).toContain('Event Notifications');
+    });
+
+    it('uses details field when available, falling back to message', async () => {
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+
+      addNotification(
+        createNotifiable({
+          message: 'summary only',
+        })
+      );
+      addNotification(
+        createNotifiable({
+          message: 'has details too',
+          details: '<p>Rich HTML content</p>',
+        })
+      );
+      processBatchedNotifications();
+
+      const body = sendEmail.mock.calls[0][0];
+      expect(body).toContain('summary only');
+      expect(body).toContain('<p>Rich HTML content</p>');
+      // When details is provided, message is NOT used for the body
+      expect(body).not.toContain('has details too');
+    });
+
+    it('uses singular subject for one notification', async () => {
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+
+      addNotification(createNotifiable());
+      processBatchedNotifications();
+
+      const headers = sendEmail.mock.calls[0][1];
+      expect(headers.Subject).toBe('CalendarWarden Notification');
+    });
+
+    it('uses plural subject with count for multiple notifications', async () => {
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+
+      addNotification(createNotifiable());
+      addNotification(createNotifiable());
+      addNotification(createNotifiable());
+      processBatchedNotifications();
+
+      const headers = sendEmail.mock.calls[0][1];
+      expect(headers.Subject).toBe('CalendarWarden: 3 notifications');
+    });
+  });
+
+  describe('queue management', () => {
+    it('clears the queue after processing', async () => {
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+
+      addNotification(createNotifiable());
+      processBatchedNotifications();
+
+      expect(sendEmail).toHaveBeenCalledOnce();
+
+      // Second call should have nothing to send
+      processBatchedNotifications();
+      expect(sendEmail).toHaveBeenCalledOnce(); // still just the one call
+    });
+
+    it('clears the queue even when all notifications are suppressed', async () => {
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+
+      const notif = createNotifiable({ id: 'suppressed' });
+      installMockProperties({ [`${NAG_PROPERTY_PREFIX}suppressed`]: Date.now().toString() });
+
+      addNotification(notif);
+      processBatchedNotifications();
+
+      expect(sendEmail).not.toHaveBeenCalled();
+
+      // Queue should be clear — adding a new one and processing should only send the new one
+      const fresh = createNotifiable({ id: 'fresh', message: 'fresh notification' });
+      addNotification(fresh);
+      processBatchedNotifications();
+
+      expect(sendEmail).toHaveBeenCalledOnce();
+      const body = sendEmail.mock.calls[0][0];
+      expect(body).toContain('fresh notification');
+    });
+  });
+
+  describe('failed send', () => {
+    it('surfaces the failure and records no nag, so the next run tries again', async () => {
+      const props = installMockProperties();
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+      sendEmail.mockImplementationOnce(() => {
+        throw new Error('send failed');
+      });
+
+      addNotification(createNotifiable());
+
+      expect(() => processBatchedNotifications()).toThrow('send failed');
+      expect(props.setProperty).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('nag timestamps and cleanup', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('clearOldNagTimestamps removes the timestamps sending wrote, once they are stale', async () => {
+      const props = installMockProperties();
+      const { addNotification, processBatchedNotifications } = await loadService();
+      const { clearOldNagTimestamps } = await import('../../src/notifications/cleanup');
+      vi.useFakeTimers({ now: new Date('2026-12-01T00:00:00Z') });
+
+      addNotification(createNotifiable({ id: 'event-cal-evt' }));
+      processBatchedNotifications();
+      expect(Object.keys(props.getProperties())).toHaveLength(1);
+
+      vi.setSystemTime(new Date('2026-12-03T01:00:00Z'));
+      clearOldNagTimestamps();
+
+      expect(props.getProperties()).toEqual({});
+    });
+  });
+});
