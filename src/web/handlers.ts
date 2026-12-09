@@ -8,8 +8,7 @@ import type {
 import type { Capabilities } from '../capabilities';
 import { validParams } from '../utils/validation';
 import { jsonOut } from '../utils/formatting';
-import { applyActions } from '../actions/apply';
-import { findUrlAction, URL_ACTIONS } from '../actions/registry';
+import { applyUrlAction, URL_ACTION_OUTCOME } from '../actions/apply';
 import { standardTemplate, responseStandard } from './templates';
 
 export function responseInvalidParams(request: Request): GoogleAppsScript.HTML.HtmlOutput {
@@ -77,23 +76,13 @@ export function doGet(request: Request, caps: Capabilities): GoogleAppsScript.HT
     return responseInvalidParams(request);
   }
 
-  const event = caps.calendar.get(params.calendarId, params.eventId);
-  if (!event) {
-    return responseEventNotFound(request);
-  }
-
-  try {
-    console.log(`doGet: processing ${params.action} for event ${params.eventId}`);
-
-    const urlAction = findUrlAction(params.action);
-    if (!urlAction) {
-      const known = URL_ACTIONS.map((action) => action.kind).join(', ');
-      throw new Error(`Unknown action: ${params.action}. Links can apply: ${known}.`);
-    }
-
-    const updated = applyActions([urlAction.action], event, caps);
-    return responseSuccess({ event: updated, message: urlAction.doneMessage });
-  } catch (err: unknown) {
-    return responseError(request, event, err);
+  const outcome = applyUrlAction(params.action, params.calendarId, params.eventId, caps);
+  switch (outcome.kind) {
+    case URL_ACTION_OUTCOME.notFound:
+      return responseEventNotFound(request);
+    case URL_ACTION_OUTCOME.failed:
+      return responseError(request, outcome.event, outcome.error);
+    case URL_ACTION_OUTCOME.applied:
+      return responseSuccess({ event: outcome.event, message: outcome.action.doneMessage });
   }
 }

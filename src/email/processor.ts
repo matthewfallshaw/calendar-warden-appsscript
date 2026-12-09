@@ -3,6 +3,7 @@ import { GmailTags } from '../config/constants';
 import { applyActions } from '../actions/apply';
 import { makeBusy } from '../actions/make-busy';
 import { makeFree } from '../actions/make-free';
+import { eventRefsIn } from '../actions/links';
 
 /**
  * Check email account for flagged events.
@@ -23,14 +24,7 @@ export function checkEmailAccount(caps: Capabilities): void {
     // for all threads
     threads.map((thread) => {
       thread.getMessages().map((message) => {
-        // assume threads have >0 messages
-        const re = /data-calendar-id=\"([^\"]+)\" +data-event-id=\"([^\"]+)\"/g;
-        const body = message.getBody();
-        // find events
-        let matches = re.exec(body);
-        while (matches !== null) {
-          const calendarId = matches[1];
-          const eventId = matches[2];
+        eventRefsIn(message.getBody()).forEach(({ calendarId, eventId }) => {
           const event = caps.calendar.get(calendarId, eventId);
           // make free or busy and replace with TAG_MADE_FREE|BUSY label
           if (event) {
@@ -52,8 +46,7 @@ export function checkEmailAccount(caps: Capabilities): void {
               });
             }
           }
-          matches = re.exec(body);
-        }
+        });
       });
       labelDone.addToThread(thread);
       label.removeFromThread(thread);
