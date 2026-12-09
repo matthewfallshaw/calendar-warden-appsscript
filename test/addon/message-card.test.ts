@@ -14,7 +14,12 @@ const gymRef: EventRef = { calendarId: 'cal', eventId: 'gym' };
 const refs = [lunchRef, gymRef];
 
 /** Capabilities over an in-memory calendar, so a patch shows up in the next get. */
-function calendarOf(events: EventWithCalendarId[]) {
+type MockCapabilities = ReturnType<typeof createMockCapabilities>;
+
+function calendarOf(events: EventWithCalendarId[]): {
+  caps: MockCapabilities;
+  store: Map<string, EventWithCalendarId>;
+} {
   const store = new Map(events.map((event) => [event.id, event]));
   const caps = createMockCapabilities();
   caps.calendar.get.mockImplementation((_cal: string, id: string) => store.get(id) ?? null);
@@ -26,7 +31,7 @@ function calendarOf(events: EventWithCalendarId[]) {
 }
 
 /** The parameters the card's button for `kind` on the event `ref` carries. */
-function pressed(kind: string, ref: EventRef, caps: ReturnType<typeof createMockCapabilities>) {
+function pressed(kind: string, ref: EventRef, caps: MockCapabilities): Record<string, string> {
   const row = lookUpEvents(refs, caps).find((r) => r.ref.eventId === ref.eventId);
   if (!row?.found) throw new Error('no buttons for ' + ref.eventId);
   const button = row.buttons.find((b) => b.actionKind === kind);

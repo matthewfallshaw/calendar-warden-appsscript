@@ -9,7 +9,9 @@ const TITLE = 'Calendar Warden';
 const NOTHING_HERE = 'Nothing for Calendar Warden in this message.';
 const NOT_FOUND = 'Not found';
 
-function card(...sections: GoogleAppsScript.Card_Service.CardSection[]) {
+function card(
+  ...sections: GoogleAppsScript.Card_Service.CardSection[]
+): GoogleAppsScript.Card_Service.Card {
   const builder = CardService.newCardBuilder().setHeader(
     CardService.newCardHeader().setTitle(TITLE)
   );

@@ -14,4 +14,11 @@ describe('getCalendarEvent', () => {
     });
     expect(getCalendarEvent('cal', 'gone')).toBeNull();
   });
+
+  it('rethrows any other API error', () => {
+    vi.mocked(Calendar.Events!.get).mockImplementationOnce(() => {
+      throw new Error('API call to calendar.events.get failed with error: Forbidden');
+    });
+    expect(() => getCalendarEvent('cal', 'e1')).toThrow(/Forbidden/);
+  });
 });

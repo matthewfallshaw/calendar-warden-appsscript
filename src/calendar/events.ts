@@ -27,15 +27,28 @@ function withCalendarIds(
   return events.map((event) => withCalendarId(calendarId, event));
 }
 
-/** The event, or null if Calendar can't return it (the advanced service throws on a 404). */
+/**
+ * The advanced service throws on HTTP errors, e.g. "API call to calendar.events.get failed with
+ * error: Not Found". The `details.code` shape is reported in the wild but not documented.
+ */
+function isNotFound(error: unknown): boolean {
+  // Duck-typed: whether these exceptions are `instanceof Error` is undocumented.
+  const { details, message } = (error ?? {}) as { details?: { code?: unknown }; message?: unknown };
+  return details?.code === 404 || (typeof message === 'string' && /Not Found$/.test(message));
+}
+
+/** The event, or null if Calendar has no such event. Other API errors throw. */
 export function getCalendarEvent(calendarId: string, eventId: string): EventWithCalendarId | null {
   const es = Calendar.Events as GoogleAppsScript.Calendar.Collection.EventsCollection;
   let gEvent: GoogleAppsScript.Calendar.Schema.Event;
   try {
     gEvent = es.get(calendarId, eventId);
-  } catch (e: unknown) {
-    console.log(`event ${eventId} in ${calendarId} not found:`, e);
-    return null;
+  } catch (error: unknown) {
+    if (isNotFound(error)) {
+      console.log(`event ${eventId} in ${calendarId} not found`);
+      return null;
+    }
+    throw error;
   }
   return withCalendarId(calendarId, gEvent);
 }

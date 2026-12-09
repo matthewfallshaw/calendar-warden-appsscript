@@ -47,7 +47,12 @@ describe('eventRows', () => {
 
   it('shows missing and cancelled events as not found', () => {
     const cancelled = createMockEvent({ status: 'cancelled' });
-    expect(eventRows([{ ref, event: null }, { ref, event: cancelled }])).toEqual([
+    expect(
+      eventRows([
+        { ref, event: null },
+        { ref, event: cancelled },
+      ])
+    ).toEqual([
       { found: false, ref },
       { found: false, ref },
     ]);

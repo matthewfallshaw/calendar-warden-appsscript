@@ -7,7 +7,8 @@ describe('eventRefsIn', () => {
     const body =
       '<p>Hi</p><a href="https://cal/1" data-calendar-id="me@example.com" ' +
       'data-event-id="abc123">Lunch</a> and ' +
-      '<a href="x" data-calendar-id="team@group.calendar.google.com" data-event-id="def_456">Gym</a>';
+      '<a href="x" data-calendar-id="team@group.calendar.google.com" ' +
+      'data-event-id="def_456">Gym</a>';
     expect(eventRefsIn(body)).toEqual([
       { calendarId: 'me@example.com', eventId: 'abc123' },
       { calendarId: 'team@group.calendar.google.com', eventId: 'def_456' },
