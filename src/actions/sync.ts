@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import isEqual from 'fast-deep-equal';
 import type { Capabilities } from '../capabilities';
+import { LOG_LEVEL } from '../capabilities/types';
 import type { EventWithCalendarId } from '../types';
 import { processTemplate } from '../utils/templates';
 import type { Action, ActionSchemaType } from './Action';
@@ -70,7 +71,7 @@ function syncEventToCalendar(
   // Skip source events that are already sync'd from elsewhere (loop prevention)
   if (sourceEvent.extendedProperties?.private?.[SYNC_SOURCE_EVENT_ID_PROPERTY]) {
     caps.log({
-      level: 'info',
+      level: LOG_LEVEL.info,
       code: 'sync_skip_loop',
       human: `Skip sync for ${sourceEvent.id}; already a sync child.`,
     });
@@ -90,7 +91,7 @@ function syncEventToCalendar(
     }
   } catch (error) {
     caps.log({
-      level: 'error',
+      level: LOG_LEVEL.error,
       code: 'sync_failed',
       human: `Failed to sync ${sourceEvent.id} → ${config.targetCalendarId}`,
       meta: { err: String(error) },
@@ -117,7 +118,7 @@ function findExistingSyncedEvent(
     return existingEvent || null;
   } catch (error) {
     caps.log({
-      level: 'warn',
+      level: LOG_LEVEL.warn,
       code: 'sync_lookup_failed',
       human: `Lookup failed in ${targetCalendarId}`,
       meta: { err: String(error) },
@@ -143,7 +144,7 @@ function updateSyncedEvent(
 
   if (!hasEventChanges(existingEvent, updatedEvent)) {
     caps.log({
-      level: 'info',
+      level: LOG_LEVEL.info,
       code: 'sync_noop',
       human: `No changes for ${existingEvent.id} in ${config.targetCalendarId}`,
     });
@@ -157,7 +158,7 @@ function updateSyncedEvent(
   caps.calendar.patch(eventWithLog);
 
   caps.log({
-    level: 'info',
+    level: LOG_LEVEL.info,
     code: 'sync_updated',
     human: `Updated ${existingEvent.id} in ${config.targetCalendarId}`,
   });
@@ -180,7 +181,7 @@ function createSyncedEvent(
   caps.calendar.insert(eventWithLog, config.targetCalendarId);
 
   caps.log({
-    level: 'info',
+    level: LOG_LEVEL.info,
     code: 'sync_created',
     human: `Created event in ${config.targetCalendarId}`,
   });
