@@ -226,17 +226,15 @@ function buildSyncedEventFromSource(
     syncedEvent.description = processTemplate(config.descriptionTemplate, context);
   }
 
-  // Set up extended properties for sync tracking
-  if (!syncedEvent.extendedProperties) {
-    syncedEvent.extendedProperties = { private: {} };
-  }
-  if (!syncedEvent.extendedProperties.private) {
-    syncedEvent.extendedProperties.private = {};
-  }
-
-  // Track source event and calendar for sync management
-  syncedEvent.extendedProperties.private[SYNC_SOURCE_EVENT_ID_PROPERTY] = sourceEvent.id;
-  syncedEvent.extendedProperties.private[SYNC_SOURCE_CALENDAR_ID_PROPERTY] = sourceEvent.calendarId;
+  // Track source event and calendar for sync management, in new objects: the source's are shared
+  syncedEvent.extendedProperties = {
+    ...syncedEvent.extendedProperties,
+    private: {
+      ...syncedEvent.extendedProperties?.private,
+      [SYNC_SOURCE_EVENT_ID_PROPERTY]: sourceEvent.id,
+      [SYNC_SOURCE_CALENDAR_ID_PROPERTY]: sourceEvent.calendarId,
+    },
+  };
 
   // Cast to partial first, then to EventWithCalendarId since we're creating a new event
   return syncedEvent as unknown as EventWithCalendarId;

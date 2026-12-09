@@ -241,5 +241,31 @@ describe('Sync Action', () => {
         eventPassedToInsert.extendedProperties?.private?.['calendarWarden.sourceCalendarId']
       ).toBe(sourceEvent.calendarId);
     });
+
+    describe('when the source already has private extended properties', () => {
+      beforeEach(() => {
+        sourceEvent.extendedProperties = { private: { 'calendarWarden.log': '["earlier"]' } };
+      });
+
+      it('leaves the source event untouched', () => {
+        runSyncJob(sourceEvent, { kind: 'sync', targetCalendars: [targetCalendarId] });
+
+        expect(caps.calendar.insert).toHaveBeenCalledOnce();
+        expect(sourceEvent.extendedProperties).toEqual({
+          private: { 'calendarWarden.log': '["earlier"]' },
+        });
+      });
+
+      it('syncs to every target, not just the first', () => {
+        const action = syncSchema.parse({ kind: 'sync', targetCalendars: ['a@x.com', 'b@x.com'] });
+
+        action(sourceEvent).jobs.forEach((job) => job.run(caps));
+
+        expect(caps.calendar.insert.mock.calls.map((call) => call[1])).toEqual([
+          'a@x.com',
+          'b@x.com',
+        ]);
+      });
+    });
   });
 });
