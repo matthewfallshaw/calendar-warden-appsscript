@@ -1,20 +1,22 @@
-import { z } from 'zod';
-import isEqual from 'fast-deep-equal';
-import type { Action, ActionSchemaType } from './Action';
+import { urlAction } from './url-action';
 import type { EventWithCalendarId } from '../types';
-import { addEventLog } from './utils';
+import { addEventLog } from './event-log';
 
-const ACTION_KIND = 'removeAlerts' as const;
+function hasNoReminders(event: EventWithCalendarId): boolean {
+  return event.reminders?.useDefault === false && !event.reminders.overrides?.length;
+}
 
-export const removeAlertsSchema: ActionSchemaType = z.literal(ACTION_KIND).transform(
-  (): Action => (event: EventWithCalendarId) => {
-    const desiredReminders = { useDefault: false };
-    if (isEqual(event.reminders, desiredReminders)) {
+export const removeAlerts = urlAction(
+  'removeAlerts',
+  (event: EventWithCalendarId) => {
+    if (hasNoReminders(event)) {
       return { updatedEvent: event, dirty: false, jobs: [] };
     }
 
-    const transformed = { ...event, reminders: desiredReminders };
+    // `overrides: []` because a patch merges objects but replaces arrays: omitting it keeps them.
+    const transformed = { ...event, reminders: { useDefault: false, overrides: [] } };
     const logged = addEventLog(transformed, 'alerts removed');
     return { updatedEvent: logged, dirty: true, jobs: [] };
-  }
+  },
+  { linkText: 'remove alerts', doneMessage: 'alerts removed' }
 );

@@ -1,3 +1,4 @@
+import { transparencyOf } from '../calendar/transparency';
 import type { EventWithCalendarId } from '../types';
 import type { RecursiveMatcher, PrimitiveMatcher } from '../types/rules';
 
@@ -42,7 +43,7 @@ export function evaluateRecursiveMatcher(
 
   // Check transparency
   if (primitive.transparency) {
-    if (event.transparency !== primitive.transparency) {
+    if (transparencyOf(event) !== primitive.transparency) {
       return false;
     }
   }

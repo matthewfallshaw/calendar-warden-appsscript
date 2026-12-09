@@ -5,7 +5,7 @@ import type { EventWithCalendarId } from '../../src/types';
 import { createMockCapabilities } from '../helpers/mock-capabilities';
 
 // Still need to mock addEventLog since sync calls it as a pure function (not via caps)
-vi.mock('../../src/actions/utils', () => ({
+vi.mock('../../src/actions/event-log', () => ({
   addEventLog: vi.fn((event: EventWithCalendarId, message: string) => {
     const updatedEvent = { ...event };
     if (!updatedEvent.extendedProperties) {
@@ -113,7 +113,7 @@ describe('Sync Action', () => {
 
   describe('P1 Policy: Logging Before IO', () => {
     it('should add logs to event BEFORE calling caps.calendar.insert', async () => {
-      const { addEventLog } = await import('../../src/actions/utils');
+      const { addEventLog } = await import('../../src/actions/event-log');
 
       // Setup: no existing events in target calendar
       caps.calendar.upcoming = vi.fn(() => []);
@@ -137,13 +137,11 @@ describe('Sync Action', () => {
       // Verify: the event passed to insert should contain the log
       const eventPassedToInsert = (caps.calendar.insert as ReturnType<typeof vi.fn>).mock
         .calls[0][0];
-      expect(
-        eventPassedToInsert.extendedProperties?.private?.['calendarWarden.log']
-      ).toBeDefined();
+      expect(eventPassedToInsert.extendedProperties?.private?.['calendarWarden.log']).toBeDefined();
     });
 
     it('should add logs to event BEFORE calling caps.calendar.patch', async () => {
-      const { addEventLog } = await import('../../src/actions/utils');
+      const { addEventLog } = await import('../../src/actions/event-log');
 
       // Setup: existing synced event in target calendar
       const existingEvent = createSyncedEvent(sourceEvent.id!, sourceEvent.calendarId, {
@@ -159,8 +157,7 @@ describe('Sync Action', () => {
 
       // Verify: addEventLog called BEFORE caps.calendar.patch
       const addEventLogCalls = vi.mocked(addEventLog).mock.calls;
-      const patchCalls = (caps.calendar.patch as ReturnType<typeof vi.fn>).mock
-        .invocationCallOrder;
+      const patchCalls = (caps.calendar.patch as ReturnType<typeof vi.fn>).mock.invocationCallOrder;
 
       expect(addEventLogCalls.length).toBeGreaterThan(0);
       expect(patchCalls.length).toBeGreaterThan(0);
@@ -172,11 +169,8 @@ describe('Sync Action', () => {
       expect(lastLogCallOrder).toBeLessThan(firstPatchCallOrder);
 
       // Verify: the event passed to patch should contain the log
-      const eventPassedToPatch = (caps.calendar.patch as ReturnType<typeof vi.fn>).mock
-        .calls[0][0];
-      expect(
-        eventPassedToPatch.extendedProperties?.private?.['calendarWarden.log']
-      ).toBeDefined();
+      const eventPassedToPatch = (caps.calendar.patch as ReturnType<typeof vi.fn>).mock.calls[0][0];
+      expect(eventPassedToPatch.extendedProperties?.private?.['calendarWarden.log']).toBeDefined();
     });
   });
 

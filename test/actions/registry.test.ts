@@ -149,6 +149,31 @@ describe('ACTION_REGISTRY', () => {
       expect(result.updatedEvent).toBe(mockEvent);
     });
 
+    it('makeBusy: treats omitted transparency as already busy', () => {
+      const action = ACTION_REGISTRY.makeBusy.parse('makeBusy');
+      mockEvent.transparency = undefined;
+      mockEvent.description = 'Test\n[busy]';
+
+      expect(action(mockEvent).dirty).toBe(false);
+    });
+
+    it('removeAlerts: clears override reminders (a patch merges objects but replaces arrays)', () => {
+      const action = ACTION_REGISTRY.removeAlerts.parse('removeAlerts');
+      mockEvent.reminders = { useDefault: false, overrides: [{ method: 'popup', minutes: 10 }] };
+
+      const result = action(mockEvent);
+
+      expect(result.dirty).toBe(true);
+      expect(result.updatedEvent.reminders).toEqual({ useDefault: false, overrides: [] });
+    });
+
+    it('removeAlerts: is a no-op once overrides are empty', () => {
+      const action = ACTION_REGISTRY.removeAlerts.parse('removeAlerts');
+      mockEvent.reminders = { useDefault: false, overrides: [] };
+
+      expect(action(mockEvent).dirty).toBe(false);
+    });
+
     it('removeAlerts: should disable reminders', () => {
       const action = ACTION_REGISTRY.removeAlerts.parse('removeAlerts');
       mockEvent.reminders = { useDefault: true };
@@ -156,7 +181,7 @@ describe('ACTION_REGISTRY', () => {
       const result = action(mockEvent);
 
       expect(result.dirty).toBe(true);
-      expect(result.updatedEvent.reminders).toEqual({ useDefault: false });
+      expect(result.updatedEvent.reminders).toEqual({ useDefault: false, overrides: [] });
       expect(result.jobs).toEqual([]);
     });
 

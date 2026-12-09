@@ -1,13 +1,11 @@
-import { z } from 'zod';
-import type { Action, ActionSchemaType } from './Action';
+import { urlAction } from './url-action';
 import type { EventWithCalendarId } from '../types';
 import { TRANSPARENCY } from '../types/rules';
-import { addEventLog } from './utils';
+import { addEventLog } from './event-log';
 
-const ACTION_KIND = 'makeFree' as const;
-
-export const makeFreeSchema: ActionSchemaType = z.literal(ACTION_KIND).transform(
-  (): Action => (event: EventWithCalendarId) => {
+export const makeFree = urlAction(
+  'makeFree',
+  (event: EventWithCalendarId) => {
     const isAlreadyFree =
       event.transparency === TRANSPARENCY.transparent && !event.description?.includes('[busy]');
     if (isAlreadyFree) {
@@ -23,5 +21,6 @@ export const makeFreeSchema: ActionSchemaType = z.literal(ACTION_KIND).transform
     }
     const logged = addEventLog(transformed, 'made free');
     return { updatedEvent: logged, dirty: true, jobs: [] };
-  }
+  },
+  { linkText: 'make <em>Free</em>', doneMessage: 'made <em>Free</em>' }
 );

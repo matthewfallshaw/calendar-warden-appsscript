@@ -51,6 +51,15 @@ describe('evaluateRecursiveMatcher', () => {
       expect(evaluateRecursiveMatcher(matcher, event)).toBe(true);
     });
 
+    it('treats an event with no transparency as opaque (Google omits the default)', () => {
+      const event = createMockEvent({ transparency: undefined });
+
+      expect(evaluateRecursiveMatcher({ transparency: TRANSPARENCY.opaque }, event)).toBe(true);
+      expect(evaluateRecursiveMatcher({ transparency: TRANSPARENCY.transparent }, event)).toBe(
+        false
+      );
+    });
+
     it('does not match when transparency differs from specified value', () => {
       const matcher: RecursiveMatcher = {
         transparency: TRANSPARENCY.transparent,

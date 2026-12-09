@@ -1,16 +1,19 @@
 import { z } from 'zod';
-import { makeFreeSchema } from './make-free';
-import { makeBusySchema } from './make-busy';
-import { removeAlertsSchema } from './remove-alerts';
-import { notifySchema } from './notify';
+import { makeFree } from './make-free';
+import { makeBusy } from './make-busy';
+import { removeAlerts } from './remove-alerts';
+import { notifySchemaFor } from './notify';
 import { syncSchema } from './sync';
-import type { ActionSchemaType } from './Action';
+import type { ActionSchemaType, UrlAction } from './Action';
+
+/** Actions an email link can apply (see UrlAction). */
+const URL_ACTIONS = [makeFree, makeBusy, removeAlerts] as const satisfies readonly UrlAction[];
 
 export const ACTION_REGISTRY = {
-  makeFree: makeFreeSchema,
-  makeBusy: makeBusySchema,
-  removeAlerts: removeAlertsSchema,
-  notify: notifySchema,
+  [makeFree.kind]: makeFree.schema,
+  [makeBusy.kind]: makeBusy.schema,
+  [removeAlerts.kind]: removeAlerts.schema,
+  notify: notifySchemaFor(URL_ACTIONS),
   sync: syncSchema,
 } as const satisfies Record<string, ActionSchemaType>;
 

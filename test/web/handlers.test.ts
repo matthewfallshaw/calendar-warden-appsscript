@@ -102,10 +102,7 @@ describe('web handlers', () => {
       const result = doGet(mockRequest, caps);
 
       expect(validParams).toHaveBeenCalledWith(mockRequest.parameter);
-      expect(caps.calendar.get).toHaveBeenCalledWith(
-        'test-calendar@example.com',
-        'test-event-id'
-      );
+      expect(caps.calendar.get).toHaveBeenCalledWith('test-calendar@example.com', 'test-event-id');
       expect(createSimpleAction).toHaveBeenCalledWith('makeFree');
       expect(applyAction).toHaveBeenCalled();
       expect(console.log).toHaveBeenCalledWith(
@@ -129,10 +126,7 @@ describe('web handlers', () => {
 
       const result = doGet(mockRequest, caps);
 
-      expect(caps.calendar.get).toHaveBeenCalledWith(
-        'test-calendar@example.com',
-        'test-event-id'
-      );
+      expect(caps.calendar.get).toHaveBeenCalledWith('test-calendar@example.com', 'test-event-id');
       expect(result).toBe(mockHtmlOutput);
     });
 

@@ -22,7 +22,7 @@ describe('StringToRulesSchema', () => {
 
     it('should handle empty or malformed JSON', () => {
       const result = StringToRulesSchema.parse('');
-      
+
       expect(result.rules).toHaveLength(0);
       expect(result.notifiables).toHaveLength(1);
       expect(result.notifiables[0].kind).toBe('jsonParseError');
@@ -53,9 +53,9 @@ describe('StringToRulesSchema', () => {
           actions: ['makeFree'],
         },
       ]);
-      
+
       const result = StringToRulesSchema.parse(validRules);
-      
+
       expect(result.rules).toHaveLength(1);
       expect(result.notifiables).toHaveLength(0);
       expect(result.rules[0].name).toBe('Test Rule');
@@ -90,9 +90,9 @@ describe('StringToRulesSchema', () => {
         { name: 'Missing fields' },
         { calendarId: 'invalid(regex', name: 'Invalid regex' },
       ]);
-      
+
       const result = StringToRulesSchema.parse(invalidRules);
-      
+
       expect(result.rules).toHaveLength(0);
       expect(result.notifiables).toHaveLength(2);
       expect(result.notifiables[0].message).toBe('Rule 1 validation failed');
@@ -111,9 +111,9 @@ describe('StringToRulesSchema', () => {
         },
         { name: 'Invalid Rule' }, // Missing required fields
       ]);
-      
+
       const result = StringToRulesSchema.parse(mixedRules);
-      
+
       expect(result.rules).toHaveLength(1);
       expect(result.notifiables).toHaveLength(1);
       expect(result.rules[0].name).toBe('Valid Rule');
@@ -122,9 +122,9 @@ describe('StringToRulesSchema', () => {
 
     it('should handle empty array', () => {
       const emptyArray = JSON.stringify([]);
-      
+
       const result = StringToRulesSchema.parse(emptyArray);
-      
+
       expect(result.rules).toHaveLength(0);
       expect(result.notifiables).toHaveLength(0);
     });
@@ -132,13 +132,10 @@ describe('StringToRulesSchema', () => {
 
   describe('notifiable properties', () => {
     it('should generate unique IDs for different errors', () => {
-      const invalidRules = JSON.stringify([
-        { name: 'Error 1' },
-        { name: 'Error 2' },
-      ]);
-      
+      const invalidRules = JSON.stringify([{ name: 'Error 1' }, { name: 'Error 2' }]);
+
       const result = StringToRulesSchema.parse(invalidRules);
-      
+
       expect(result.notifiables).toHaveLength(2);
       expect(result.notifiables[0].id).not.toBe(result.notifiables[1].id);
       expect(result.notifiables[0].id).toContain('rule-validation-error-');
@@ -147,9 +144,9 @@ describe('StringToRulesSchema', () => {
 
     it('should include timestamp for all notifiables', () => {
       const invalidJson = '{ invalid }';
-      
+
       const result = StringToRulesSchema.parse(invalidJson);
-      
+
       expect(result.notifiables[0].timestamp).toBeInstanceOf(Date);
       expect(result.notifiables[0].timestamp.getTime()).toBeCloseTo(Date.now(), -2); // Within ~100ms
     });

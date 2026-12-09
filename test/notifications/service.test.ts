@@ -178,7 +178,10 @@ describe('notification service', () => {
         createNotifiable({ kind: NOTIFIABLE_KIND.jsonParseError, message: 'bad json' })
       );
       addNotification(
-        createNotifiable({ kind: NOTIFIABLE_KIND.eventNotification, message: 'event needs attention' })
+        createNotifiable({
+          kind: NOTIFIABLE_KIND.eventNotification,
+          message: 'event needs attention',
+        })
       );
       processBatchedNotifications();
 

@@ -4,7 +4,7 @@ import type { Capabilities } from '../capabilities';
 import type { EventWithCalendarId } from '../types';
 import { processTemplate } from '../utils/templates';
 import type { Action, ActionSchemaType } from './Action';
-import { addEventLog } from './utils';
+import { addEventLog } from './event-log';
 
 const ACTION_KIND = 'sync' as const;
 
