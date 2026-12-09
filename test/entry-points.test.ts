@@ -80,6 +80,11 @@ describe('entry points', () => {
 
     expect(run).toThrow('boom');
     expect(processBatchedNotifications).toHaveBeenCalledOnce();
+
+    // Only one of the three failures ran; don't leave the others queued for later tests.
+    [checkAndFixCalendar, checkEmailAccount, doGetHandler].forEach((fn) =>
+      vi.mocked(fn).mockReset()
+    );
   });
 });
 
@@ -159,6 +164,15 @@ describe('calendar entry points, holding the script lock', () => {
     vi.clearAllMocks();
     lock.tryLock.mockReturnValue(true);
   });
+
+  it.each(calendarEntryPoints)(
+    '%s waits up to 30 s for a run in progress, so a change made during it is not dropped',
+    (_name, run) => {
+      run();
+
+      expect(lock.tryLock).toHaveBeenCalledWith(30_000);
+    }
+  );
 
   it.each(calendarEntryPoints)('%s releases it, even when the run fails', (_name, run) => {
     vi.mocked(checkAndFixCalendar).mockImplementationOnce(() => {

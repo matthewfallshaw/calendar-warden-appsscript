@@ -10,8 +10,12 @@ import { eventRefsIn } from './actions/links';
 import { lookUpEvents, pressButton, reportAddonError } from './addon/message-card';
 import { errorCard, eventsCard, nothingCard, redraw, toastOnly } from './addon/cards';
 
-/** How long a calendar run waits for one already in progress before giving up. */
-const SCRIPT_LOCK_WAIT_MS = 5000;
+/**
+ * How long a calendar run waits for one already in progress before giving up. Long enough for
+ * the holder to finish, so a change trigger fired mid-run still gets a run that sees the change;
+ * well inside the 6-minute execution limit.
+ */
+const SCRIPT_LOCK_WAIT_MS = 30_000;
 
 /**
  * checkCalendars
