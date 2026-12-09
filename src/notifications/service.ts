@@ -37,6 +37,7 @@ export function reportError(id: string, what: string, error: unknown): void {
  * Should be called at the end of each script run
  */
 export function processBatchedNotifications(): void {
+  const raisedHere = pendingNotifications.length > 0;
   pendingNotifications = withUnsent(pendingNotifications);
   if (pendingNotifications.length === 0) {
     return;
@@ -59,7 +60,10 @@ export function processBatchedNotifications(): void {
     sendBatchedEmail(notifications);
   } catch (error) {
     keepUnsent(notifications);
-    throw error;
+    // Only resending kept errors failed: that is no reason to fail this run (a click, say).
+    if (raisedHere) throw error;
+    console.error('Resending kept notifications failed; keeping them for the next run:', error);
+    return;
   }
   updateNagTimestamps(notifications);
   PropertiesService.getScriptProperties().deleteProperty(UNSENT_NOTIFICATIONS_PROPERTY);
@@ -83,9 +87,9 @@ function utf8Bytes(text: string): number {
 }
 
 /**
- * The notifications, plus any an earlier run failed to send. A run's own notification replaces
- * an unsent one with the same id. Memory doesn't outlive an execution, so they wait in a Script
- * Property.
+ * The notifications, plus the errors an earlier run failed to send, which wait in a Script
+ * Property so they outlive that run's execution. A run's own notification replaces a kept one
+ * with the same id.
  */
 function withUnsent(notifications: Notifiable[]): Notifiable[] {
   const stored = PropertiesService.getScriptProperties().getProperty(UNSENT_NOTIFICATIONS_PROPERTY);
@@ -98,9 +102,13 @@ function withUnsent(notifications: Notifiable[]): Notifiable[] {
   return [...unsent.filter((n) => !ids.has(n.id)), ...notifications];
 }
 
-/** Keep notifications a send failed on, for the next run; the oldest go first if they won't fit. */
+/**
+ * Keep the errors a send failed on, for the next run; the oldest go first if they won't fit.
+ * Other notifications are left out: runs raise them again while their cause lasts, and an error
+ * may happen only once.
+ */
 function keepUnsent(notifications: Notifiable[]): void {
-  let kept = notifications;
+  let kept = notifications.filter((n) => n.kind === NOTIFIABLE_KIND.runtimeError);
   while (kept.length > 0 && utf8Bytes(JSON.stringify(kept)) > MAX_UNSENT_BYTES)
     kept = kept.slice(1);
   PropertiesService.getScriptProperties().setProperty(
