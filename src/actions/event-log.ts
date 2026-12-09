@@ -3,6 +3,13 @@ import type { EventWithCalendarId } from '../types';
 
 // Constants for event logging
 const CALENDAR_WARDEN_LOG_PROPERTY = 'calendarWarden.log';
+/**
+ * Most characters the stored log may take. Google silently truncates extended property values
+ * over 1024 characters
+ * (https://developers.google.com/workspace/calendar/api/guides/extended-properties),
+ * which would leave unparseable JSON; this leaves headroom.
+ */
+const MAX_LOG_CHARS = 800;
 // The description block, in any form: lines may be newlines or the Calendar UI's `<br>`.
 const LOG_BLOCK_PATTERN = /\[\[ Calendar Warden actions:[\s\S]*?\]\]/;
 
@@ -13,6 +20,7 @@ const LOG_BLOCK_PATTERN = /\[\[ Calendar Warden actions:[\s\S]*?\]\]/;
 export function addEventLog(event: EventWithCalendarId, logEntry: string): EventWithCalendarId {
   const timestamp = new Date().toISOString();
   const log = [...readEventLog(event), `${timestamp}: ${logEntry}`];
+  while (log.length > 1 && JSON.stringify(log).length > MAX_LOG_CHARS) log.shift();
 
   return {
     ...event,

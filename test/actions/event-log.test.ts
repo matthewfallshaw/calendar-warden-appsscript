@@ -87,3 +87,30 @@ describe('addEventLog extendedProperties', () => {
     expect(log).toHaveLength(1);
   });
 });
+
+describe('addEventLog size', () => {
+  // https://developers.google.com/workspace/calendar/api/guides/extended-properties: values over
+  // 1024 characters are silently truncated, which would leave unparseable JSON.
+  it('keeps the logged property well under Google’s 1024-character value limit', () => {
+    const longMessage = `synced from ${'A very long calendar name '.repeat(4)}`;
+    let event = createMockEvent();
+    for (let i = 0; i < 40; i++) event = addEventLog(event, longMessage);
+
+    const stored = event.extendedProperties!.private!['calendarWarden.log'];
+    const log = JSON.parse(stored);
+
+    expect(stored.length).toBeLessThan(1024);
+    expect(log.at(-1)).toContain(longMessage);
+  });
+
+  it('drops the oldest entries first', () => {
+    let event = createMockEvent();
+    for (let i = 0; i < 40; i++) event = addEventLog(event, `entry ${i}`);
+
+    const log: string[] = JSON.parse(event.extendedProperties!.private!['calendarWarden.log']);
+
+    expect(log.at(-1)).toMatch(/entry 39$/);
+    expect(log.some((entry) => entry.endsWith('entry 0'))).toBe(false);
+    expect(event.description).not.toMatch(/entry 0$/m);
+  });
+});
