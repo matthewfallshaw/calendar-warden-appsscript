@@ -2,7 +2,11 @@ import { escapeHtml } from '../actions/links';
 import { sendEmail } from '../email/sender';
 import { NOTIFIABLE_KIND } from '../types/rules';
 import type { Notifiable } from '../types';
-import { NAG_INTERVAL_MS, NAG_PROPERTY_PREFIX } from '../config/constants';
+import {
+  NAG_INTERVAL_MS,
+  NAG_PROPERTY_PREFIX,
+  UNSENT_NOTIFICATIONS_PROPERTY,
+} from '../config/constants';
 
 // In-memory collection of notifications for batching
 let pendingNotifications: Notifiable[] = [];
@@ -33,6 +37,7 @@ export function reportError(id: string, what: string, error: unknown): void {
  * Should be called at the end of each script run
  */
 export function processBatchedNotifications(): void {
+  pendingNotifications = withUnsent(pendingNotifications);
   if (pendingNotifications.length === 0) {
     return;
   }
@@ -50,10 +55,58 @@ export function processBatchedNotifications(): void {
   // Send ALL pending notifications; nag only once they are sent, so a failure retries next run.
   const notifications = pendingNotifications;
   pendingNotifications = [];
-  sendBatchedEmail(notifications);
+  try {
+    sendBatchedEmail(notifications);
+  } catch (error) {
+    keepUnsent(notifications);
+    throw error;
+  }
   updateNagTimestamps(notifications);
+  PropertiesService.getScriptProperties().deleteProperty(UNSENT_NOTIFICATIONS_PROPERTY);
 
   console.log(`Sent ${notifications.length} notifications in batch`);
+}
+
+/**
+ * Most bytes of unsent notifications to keep; a Script Property value holds at most 9 KB
+ * (https://developers.google.com/apps-script/guides/services/quotas#current_limitations).
+ */
+const MAX_UNSENT_BYTES = 8000;
+
+function utf8Bytes(text: string): number {
+  let bytes = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
+/**
+ * The notifications, plus any an earlier run failed to send. A run's own notification replaces
+ * an unsent one with the same id. Memory doesn't outlive an execution, so they wait in a Script
+ * Property.
+ */
+function withUnsent(notifications: Notifiable[]): Notifiable[] {
+  const stored = PropertiesService.getScriptProperties().getProperty(UNSENT_NOTIFICATIONS_PROPERTY);
+  if (!stored) return notifications;
+  const unsent = (JSON.parse(stored) as Notifiable[]).map((n) => ({
+    ...n,
+    timestamp: new Date(n.timestamp),
+  }));
+  const ids = new Set(notifications.map((n) => n.id));
+  return [...unsent.filter((n) => !ids.has(n.id)), ...notifications];
+}
+
+/** Keep notifications a send failed on, for the next run; the oldest go first if they won't fit. */
+function keepUnsent(notifications: Notifiable[]): void {
+  let kept = notifications;
+  while (kept.length > 0 && utf8Bytes(JSON.stringify(kept)) > MAX_UNSENT_BYTES)
+    kept = kept.slice(1);
+  PropertiesService.getScriptProperties().setProperty(
+    UNSENT_NOTIFICATIONS_PROPERTY,
+    JSON.stringify(kept)
+  );
 }
 
 /** Script Property holding when we last nagged about this; clearOldNagTimestamps prunes them. */
