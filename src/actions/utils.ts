@@ -1,5 +1,4 @@
 import type { Capabilities } from '../capabilities';
-import { getProperty } from '../config/properties';
 import type { EventWithCalendarId } from '../types';
 import type { Action, ActionResult } from './Action';
 
@@ -21,11 +20,4 @@ export function applyAction(
     }
   }
   return result;
-}
-
-export function getCalendarWardenSignature(): string {
-  const selfLink = getProperty('selfLink');
-  const message = 'This message was sent by CalendarWarden';
-  const linkText = 'View CalendarWarden Script';
-  return `\n\n<hr><p><em>${message}</em></p><p><a href="${selfLink}">${linkText}</a></p>`;
 }

@@ -1,5 +1,4 @@
 import { sendEmail } from '../email/sender';
-import { getCalendarWardenSignature } from '../actions/utils';
 import { NOTIFIABLE_KIND } from '../types/rules';
 import type { Notifiable } from '../types';
 import { NAG_INTERVAL_MS, NAG_PROPERTY_PREFIX } from '../config/constants';
@@ -104,9 +103,6 @@ function sendBatchedEmail(notifications: Notifiable[]): void {
     });
     emailBody += '\n';
   });
-
-  // Add CalendarWarden signature
-  emailBody += getCalendarWardenSignature();
 
   // Send email
   try {

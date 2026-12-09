@@ -8,10 +8,6 @@ vi.mock('../../src/email/sender', () => ({
   sendEmail: vi.fn(),
 }));
 
-vi.mock('../../src/actions/utils', () => ({
-  getCalendarWardenSignature: vi.fn(() => '<hr><p><em>CalendarWarden</em></p>'),
-}));
-
 function createNotifiable(overrides: Partial<Notifiable> = {}): Notifiable {
   return {
     kind: NOTIFIABLE_KIND.eventNotification,
@@ -221,16 +217,6 @@ describe('notification service', () => {
       expect(body).toContain('<p>Rich HTML content</p>');
       // When details is provided, message is NOT used for the body
       expect(body).not.toContain('has details too');
-    });
-
-    it('includes CalendarWarden signature', async () => {
-      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
-
-      addNotification(createNotifiable());
-      processBatchedNotifications();
-
-      const body = sendEmail.mock.calls[0][0];
-      expect(body).toContain('CalendarWarden');
     });
 
     it('uses singular subject for one notification', async () => {

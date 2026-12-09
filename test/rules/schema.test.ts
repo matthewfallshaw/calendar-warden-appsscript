@@ -1,12 +1,7 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { StringToRulesSchema } from '../../src/rules/schema';
-
-// Mock the getCalendarWardenSignature function
-vi.mock('../../src/actions/utils', () => ({
-  getCalendarWardenSignature: () => '<p><em>This message was sent by CalendarWarden</em></p>',
-}));
 
 describe('StringToRulesSchema', () => {
   describe('JSON parsing errors', () => {

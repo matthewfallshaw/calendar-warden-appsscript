@@ -20,8 +20,3 @@ export function include(filename: string) {
   const content = HtmlService.createHtmlOutputFromFile(filename).getContent();
   return content;
 }
-
-export function getScriptUrl() {
-  var scriptId = ScriptApp.getScriptId();
-  return 'https://script.google.com/d/' + scriptId + '/edit';
-}

@@ -16,6 +16,8 @@ declare global {
   var HtmlService: GoogleAppsScript.HTML.HtmlService;
   var Utilities: GoogleAppsScript.Utilities.Utilities;
   var Session: GoogleAppsScript.Base.Session;
+  var ScriptApp: GoogleAppsScript.Script.ScriptApp;
+  var Gmail: GoogleAppsScript.Gmail;
 }
 
 // Mock implementations for testing
