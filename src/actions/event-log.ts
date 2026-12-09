@@ -3,7 +3,9 @@ import type { EventWithCalendarId } from '../types';
 
 // Constants for event logging
 const CALENDAR_WARDEN_LOG_PROPERTY = 'calendarWarden.log';
-const LOG_BLOCK_PATTERN = /\[\[ Calendar Warden actions:(.*?)\]\]/;
+// The block spans lines; group 1 is its entries (the script link line follows them).
+const LOG_BLOCK_PATTERN =
+  /\[\[ Calendar Warden actions:\n([\s\S]*?)\n\n {2}<link to GAS script:[^\n]*\n\]\]/;
 
 /**
  * Add log entry to event's Extended Properties (canonical) and description log block
@@ -36,16 +38,13 @@ export function addEventLog(event: EventWithCalendarId, logEntry: string): Event
  * Update or create log block in event description
  */
 function updateDescriptionLogBlock(description: string, logLine: string): string {
-  const gasScriptLink = `<link to GAS script: ${getProperty('selfLink')}>`;
+  const link = `<link to GAS script: ${getProperty('selfLink')}>`;
+  const block = (entries: string) => `[[ Calendar Warden actions:\n${entries}\n\n  ${link}\n]]`;
 
   if (LOG_BLOCK_PATTERN.test(description)) {
-    // Update existing log block
-    return description.replace(LOG_BLOCK_PATTERN, (_match, existing) => {
-      return `[[ Calendar Warden actions:${existing}\n  ${logLine}\n\n  ${gasScriptLink}\n]]`;
-    });
-  } else {
-    // Add new log block
-    const logBlock = `\n\n[[ Calendar Warden actions:\n  ${logLine}\n\n  ${gasScriptLink}\n]]`;
-    return description + logBlock;
+    return description.replace(LOG_BLOCK_PATTERN, (_match, entries) =>
+      block(`${entries}\n  ${logLine}`)
+    );
   }
+  return `${description}\n\n${block(`  ${logLine}`)}`;
 }
