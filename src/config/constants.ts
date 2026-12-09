@@ -4,6 +4,8 @@ export const NAG_CLEANUP_INTERVAL_MS = 2 * NAG_INTERVAL_MS; // 48 hours in milli
 
 export const CALENDAR_RULES_PROPERTY = 'rules'; // Script Property
 export const NAG_PROPERTY_PREFIX = 'NAG_:';
+/** Script Property holding notifications a run failed to send, for the next run to send. */
+export const UNSENT_NOTIFICATIONS_PROPERTY = 'unsentNotifications';
 
 export enum GmailTags {
   MakeFree = 'free-calendar-event',

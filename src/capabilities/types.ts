@@ -28,7 +28,8 @@ export interface LogEntry {
 export interface Capabilities {
   calendar: {
     upcoming(calendarId: string): EventWithCalendarId[];
-    patch(event: EventWithCalendarId): EventWithCalendarId;
+    /** Patch `read` (the event as last read) into `updated`; returns the event as stored. */
+    patch(read: EventWithCalendarId, updated: EventWithCalendarId): EventWithCalendarId;
     insert(event: EventWithCalendarId, calendarId: string): EventWithCalendarId;
     get(calendarId: string, eventId: string): EventWithCalendarId | null;
     nameOf(calendarId: string): string;

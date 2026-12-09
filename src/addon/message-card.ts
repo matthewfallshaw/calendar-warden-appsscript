@@ -3,8 +3,7 @@ import { applyUrlAction, URL_ACTION_OUTCOME, type UrlActionOutcome } from '../ac
 import type { EventRef } from '../actions/links';
 import { findUrlAction } from '../actions/registry';
 import type { Capabilities } from '../capabilities';
-import { addNotification } from '../notifications/service';
-import { NOTIFIABLE_KIND } from '../types/rules';
+import { reportError } from '../notifications/service';
 import { eventRows, plainText, summaryOf, type EventRow } from './card-model';
 
 /** Keys of the string parameters an add-on button carries to its callback. */
@@ -84,14 +83,7 @@ function toastFor(outcome: UrlActionOutcome, actionKind: string): string {
       const reason = outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
       const action = findUrlAction(actionKind);
       const doing = action ? plainText(action.linkText) : actionKind;
-      const event = outcome.event;
-      addNotification({
-        kind: NOTIFIABLE_KIND.runtimeError,
-        id: `addon-${actionKind}-${event.calendarId}-${event.id}`,
-        message: `<p>Gmail add-on: couldn’t ${doing} event ${event.id}: ${reason}</p>`,
-        timestamp: new Date(),
-      });
-      return `Couldn’t ${doing} “${summaryOf(event)}”: ${reason}`;
+      return `Couldn’t ${doing} “${summaryOf(outcome.event)}”: ${reason}`;
     }
   }
 }
@@ -99,11 +91,6 @@ function toastFor(outcome: UrlActionOutcome, actionKind: string): string {
 /** Queue an error Notifiable (P2) for an add-on failure; returns a line for the user. */
 export function reportAddonError(where: string, error: unknown): string {
   const reason = error instanceof Error ? error.message : String(error);
-  addNotification({
-    kind: NOTIFIABLE_KIND.runtimeError,
-    id: `addon-${where}`,
-    message: `<p>Gmail add-on: <strong>${where}</strong> failed: ${reason}</p>`,
-    timestamp: new Date(),
-  });
+  reportError(`addon-${where}`, `Gmail add-on: <strong>${where}</strong>`, error);
   return `Calendar Warden failed: ${reason}`;
 }

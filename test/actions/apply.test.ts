@@ -1,13 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Action } from '../../src/actions/Action';
 import { applyActions } from '../../src/actions/apply';
-import { addNotification } from '../../src/notifications/service';
-import { NOTIFIABLE_KIND } from '../../src/types/rules';
+import { reportError } from '../../src/notifications/service';
 import type { EventWithCalendarId } from '../../src/types';
 import { createMockEvent } from '../helpers/factories';
 import { createMockCapabilities } from '../helpers/mock-capabilities';
 
-vi.mock('../../src/notifications/service', () => ({ addNotification: vi.fn() }));
+vi.mock('../../src/notifications/service', () => ({ reportError: vi.fn() }));
 
 const setSummary =
   (summary: string): Action =>
@@ -42,12 +41,21 @@ describe('applyActions', () => {
 
     expect(seen).toEqual(['A']);
     expect(caps.calendar.patch).toHaveBeenCalledTimes(1);
-    expect(caps.calendar.patch.mock.calls[0][0]).toMatchObject({ summary: 'A', location: 'L' });
+    expect(caps.calendar.patch.mock.calls[0][1]).toMatchObject({ summary: 'A', location: 'L' });
     expect(result).toMatchObject({ summary: 'A', location: 'L' });
   });
 
+  it('patches from the event as read, so only the actions’ changes are sent', () => {
+    applyActions([setSummary('A'), setLocation('L')], event, caps);
+
+    expect(caps.calendar.patch.mock.calls[0][0]).toBe(event);
+  });
+
   it('returns the event as the calendar stored it', () => {
-    caps.calendar.patch = vi.fn((e: EventWithCalendarId) => ({ ...e, etag: 'stored' }));
+    caps.calendar.patch = vi.fn((_read: EventWithCalendarId, e: EventWithCalendarId) => ({
+      ...e,
+      etag: 'stored',
+    }));
 
     expect(applyActions([setSummary('A')], event, caps).etag).toBe('stored');
   });
@@ -80,11 +88,10 @@ describe('applyActions', () => {
     applyActions([failing, withJob('next', () => ran.push('next'))], event, caps);
 
     expect(ran).toEqual(['next']);
-    expect(addNotification).toHaveBeenCalledTimes(1);
-    const notification = vi.mocked(addNotification).mock.calls[0][0];
-    expect(notification.kind).toBe(NOTIFIABLE_KIND.runtimeError);
-    expect(notification.message).toContain('sync → x');
-    expect(notification.message).toContain('boom');
+    expect(reportError).toHaveBeenCalledOnce();
+    const [, what, error] = vi.mocked(reportError).mock.calls[0];
+    expect(what).toContain('sync → x');
+    expect(error).toEqual(new Error('boom'));
   });
 
   it('lets a failed patch throw, and runs no jobs', () => {

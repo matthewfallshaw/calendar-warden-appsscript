@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { checkAndFixCalendar } from '../../src/calendar/processor';
 import { getRulesFromProperties } from '../../src/rules/storage';
-import { addNotification } from '../../src/notifications/service';
+import { addNotification, reportError } from '../../src/notifications/service';
 import { NOTIFIABLE_KIND } from '../../src/types/rules';
 import type { Notifiable } from '../../src/types';
 import { createMockCapabilities } from '../helpers/mock-capabilities';
@@ -139,6 +139,16 @@ describe('checkAndFixCalendar notification integration', () => {
     expect(addNotification).toHaveBeenNthCalledWith(2, mockNotifiables[1]);
   });
 
+  it('reports rules it cannot read (P2), and processes nothing', () => {
+    const error = new Error('unreadable');
+    vi.mocked(getRulesFromProperties).mockReturnValue({ ok: false, error });
+
+    expect(checkAndFixCalendar(mockCalendarId, caps)).toEqual([]);
+
+    expect(reportError).toHaveBeenCalledWith('rules-unreadable', expect.any(String), error);
+    expect(caps.calendar.upcoming).not.toHaveBeenCalled();
+  });
+
   it('reports an event whose rules fail as an error notification, and carries on', () => {
     const { rules } = StringToRulesSchema.parse(
       JSON.stringify([
@@ -165,5 +175,27 @@ describe('checkAndFixCalendar notification integration', () => {
     const notification = vi.mocked(addNotification).mock.calls[0][0];
     expect(notification.kind).toBe(NOTIFIABLE_KIND.runtimeError);
     expect(notification.message).toContain('denied');
+  });
+
+  it('escapes the event title and failure in the report, which is HTML', () => {
+    const { rules } = StringToRulesSchema.parse(
+      JSON.stringify([
+        { name: 'free', calendarId: '.*', matcher: { summaryRegex: '.*' }, actions: ['makeFree'] },
+      ])
+    );
+    vi.mocked(getRulesFromProperties).mockReturnValue({
+      ok: true,
+      value: { rules, notifiables: [] },
+    });
+    caps.calendar.upcoming = vi.fn(() => [createMockEvent({ id: 'bad', summary: 'A & <b>' })]);
+    caps.calendar.patch = vi.fn(() => {
+      throw new Error('no <access>');
+    });
+
+    checkAndFixCalendar(mockCalendarId, caps);
+
+    const { message } = vi.mocked(addNotification).mock.calls[0][0];
+    expect(message).toContain('A &amp; &lt;b&gt;');
+    expect(message).toContain('no &lt;access&gt;');
   });
 });

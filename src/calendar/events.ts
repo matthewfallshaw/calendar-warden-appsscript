@@ -1,3 +1,4 @@
+import isEqual from 'fast-deep-equal';
 import { MAX_EVENTS_TO_FETCH } from '../config/constants';
 import type { EventWithCalendarId } from '../types';
 
@@ -68,13 +69,44 @@ function listCalendarEvents(calendarId: string): EventWithCalendarId[] {
   }
 }
 
-export function patchCalendarEvent(event: EventWithCalendarId): EventWithCalendarId {
+type Fields = Record<string, unknown>;
+
+function isPlainObject(value: unknown): value is Fields {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The body of a patch that turns `before` into `after`: only what changed, so a patch can't write
+ * back fields someone else edited since `before` was read. Mirrors patch semantics
+ * (https://developers.google.com/workspace/calendar/api/guides/performance#patch): "fields that
+ * you omit are not cleared", nested objects are merged, and arrays are replaced whole. A field
+ * `after` leaves undefined is left out, not cleared.
+ */
+function eventChanges(before: object, after: object): Fields {
+  const changes: Fields = {};
+  for (const [key, value] of Object.entries(after)) {
+    if (value === undefined) continue;
+    const old = (before as Fields)[key];
+    if (isEqual(old, value)) continue;
+    if (isPlainObject(old) && isPlainObject(value)) {
+      const nested = eventChanges(old, value);
+      if (Object.keys(nested).length > 0) changes[key] = nested;
+    } else {
+      changes[key] = value;
+    }
+  }
+  return changes;
+}
+
+/** Patch the event as read into `updated`, sending only what changed; returns it as stored. */
+export function patchCalendarEvent(
+  read: EventWithCalendarId,
+  updated: EventWithCalendarId
+): EventWithCalendarId {
   const es = Calendar.Events as GoogleAppsScript.Calendar.Collection.EventsCollection;
-  const result = withCalendarId(
-    event.calendarId,
-    es.patch(event, event.calendarId, event.id as string)
-  );
-  console.log(`event: ${event.id} patched (transparency: ${event.transparency})`);
+  const changes = eventChanges(read, updated);
+  const result = withCalendarId(read.calendarId, es.patch(changes, read.calendarId, read.id));
+  console.log(`event: ${read.id} patched: ${Object.keys(changes).join(', ')}`);
   return result;
 }
 

@@ -10,7 +10,7 @@ import {
 import { checkAndFixCalendar } from '../src/calendar/processor';
 import { checkEmailAccount } from '../src/email/processor';
 import { doGet as doGetHandler } from '../src/web/handlers';
-import { processBatchedNotifications } from '../src/notifications/service';
+import { processBatchedNotifications, reportError } from '../src/notifications/service';
 import { pressButton, reportAddonError } from '../src/addon/message-card';
 import { errorCard, redraw, toastOnly } from '../src/addon/cards';
 
@@ -19,7 +19,10 @@ vi.mock('../src/config/properties', () => ({ getProperty: vi.fn(() => 'default-c
 vi.mock('../src/calendar/processor', () => ({ checkAndFixCalendar: vi.fn(() => []) }));
 vi.mock('../src/email/processor', () => ({ checkEmailAccount: vi.fn() }));
 vi.mock('../src/web/handlers', () => ({ doGet: vi.fn(() => 'response') }));
-vi.mock('../src/notifications/service', () => ({ processBatchedNotifications: vi.fn() }));
+vi.mock('../src/notifications/service', () => ({
+  processBatchedNotifications: vi.fn(),
+  reportError: vi.fn(),
+}));
 vi.mock('../src/notifications/cleanup', () => ({ clearOldNagTimestamps: vi.fn() }));
 vi.mock('../src/addon/message-card', () => ({
   lookUpEvents: vi.fn(() => []),
@@ -70,7 +73,7 @@ describe('entry points', () => {
     expect(processBatchedNotifications).toHaveBeenCalledOnce();
   });
 
-  it.each(entryPoints)('%s sends queued notifications even when the run fails', (_name, run) => {
+  it.each(entryPoints)('%s reports a failed run (P2) and sends it', (name, run) => {
     const boom = () => {
       throw new Error('boom');
     };
@@ -80,6 +83,19 @@ describe('entry points', () => {
 
     expect(run).toThrow('boom');
     expect(processBatchedNotifications).toHaveBeenCalledOnce();
+    expect(reportError).toHaveBeenCalledOnce();
+    const [id, what, error] = vi.mocked(reportError).mock.calls[0];
+    expect(id).toBe(`run-failed-${name}`);
+    expect(what).toContain(name);
+    expect(error).toEqual(new Error('boom'));
+    expect(vi.mocked(reportError).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(processBatchedNotifications).mock.invocationCallOrder[0]
+    );
+
+    // Only one of the three failures ran; don't leave the others queued for later tests.
+    [checkAndFixCalendar, checkEmailAccount, doGetHandler].forEach((fn) =>
+      vi.mocked(fn).mockReset()
+    );
   });
 });
 
@@ -159,6 +175,15 @@ describe('calendar entry points, holding the script lock', () => {
     vi.clearAllMocks();
     lock.tryLock.mockReturnValue(true);
   });
+
+  it.each(calendarEntryPoints)(
+    '%s waits up to 30 s for a run in progress, so a change made during it is not dropped',
+    (_name, run) => {
+      run();
+
+      expect(lock.tryLock).toHaveBeenCalledWith(30_000);
+    }
+  );
 
   it.each(calendarEntryPoints)('%s releases it, even when the run fails', (_name, run) => {
     vi.mocked(checkAndFixCalendar).mockImplementationOnce(() => {

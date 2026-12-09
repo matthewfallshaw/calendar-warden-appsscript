@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NOTIFIABLE_KIND } from '../../src/types/rules';
 import type { Notifiable } from '../../src/types';
-import { NAG_PROPERTY_PREFIX } from '../../src/config/constants';
+import { NAG_PROPERTY_PREFIX, UNSENT_NOTIFICATIONS_PROPERTY } from '../../src/config/constants';
 
 // Mock IO boundaries
 vi.mock('../../src/email/sender', () => ({
@@ -60,6 +60,7 @@ describe('notification service', () => {
     return {
       addNotification: service.addNotification,
       processBatchedNotifications: service.processBatchedNotifications,
+      reportError: service.reportError,
       sendEmail: vi.mocked(sender.sendEmail),
     };
   }
@@ -278,6 +279,19 @@ describe('notification service', () => {
     });
   });
 
+  describe('reportError', () => {
+    it('sends an error naming what failed, with the error message escaped', async () => {
+      const { reportError, processBatchedNotifications, sendEmail } = await loadService();
+
+      reportError('run-failed-checkEmail', '<strong>checkEmail</strong>', new Error('bad <tag>'));
+      processBatchedNotifications();
+
+      const body = sendEmail.mock.calls[0][0];
+      expect(body).toContain('<h3>Errors</h3>');
+      expect(body).toContain('<strong>checkEmail</strong> failed: bad &lt;tag&gt;');
+    });
+  });
+
   describe('failed send', () => {
     it('surfaces the failure and records no nag, so the next run tries again', async () => {
       const props = installMockProperties();
@@ -289,7 +303,124 @@ describe('notification service', () => {
       addNotification(createNotifiable());
 
       expect(() => processBatchedNotifications()).toThrow('send failed');
-      expect(props.setProperty).not.toHaveBeenCalled();
+      expect(Object.keys(props.getProperties())).not.toContainEqual(
+        expect.stringMatching(new RegExp(`^${NAG_PROPERTY_PREFIX}`))
+      );
+    });
+
+    it('keeps errors it could not send for the next run, which sends them once', async () => {
+      installMockProperties();
+      const first = await loadService();
+      first.sendEmail.mockImplementationOnce(() => {
+        throw new Error('send failed');
+      });
+      first.addNotification(
+        createNotifiable({
+          kind: NOTIFIABLE_KIND.runtimeError,
+          id: 'one-off',
+          message: 'job failed once',
+        })
+      );
+      expect(() => first.processBatchedNotifications()).toThrow('send failed');
+      first.sendEmail.mockClear();
+
+      // The next run is a new execution: nothing in memory survives.
+      vi.resetModules();
+      const next = await loadService();
+      next.processBatchedNotifications();
+      next.processBatchedNotifications();
+
+      expect(next.sendEmail).toHaveBeenCalledOnce();
+      expect(next.sendEmail.mock.calls[0][0]).toContain('job failed once');
+    });
+
+    it('keeps the newest that fit in a Script Property (9 KB), dropping the oldest', async () => {
+      const props = installMockProperties();
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+      sendEmail.mockImplementationOnce(() => {
+        throw new Error('send failed');
+      });
+      // 3 bytes a character in UTF-8: two of these are over 9 KB, one is not.
+      addNotification(
+        createNotifiable({
+          kind: NOTIFIABLE_KIND.runtimeError,
+          id: 'old',
+          message: '’'.repeat(2000),
+        })
+      );
+      addNotification(
+        createNotifiable({
+          kind: NOTIFIABLE_KIND.runtimeError,
+          id: 'new',
+          message: '’'.repeat(2000),
+        })
+      );
+      expect(() => processBatchedNotifications()).toThrow('send failed');
+
+      const kept = JSON.parse(
+        props.getProperty(UNSENT_NOTIFICATIONS_PROPERTY) ?? '[]'
+      ) as Notifiable[];
+      expect(kept.map((n) => n.id)).toEqual(['new']);
+    });
+
+    it('sends a kept notification once, even if the next run raises it again', async () => {
+      installMockProperties();
+      const first = await loadService();
+      first.sendEmail.mockImplementationOnce(() => {
+        throw new Error('send failed');
+      });
+      first.addNotification(
+        createNotifiable({ kind: NOTIFIABLE_KIND.runtimeError, id: 'same', message: 'old text' })
+      );
+      expect(() => first.processBatchedNotifications()).toThrow('send failed');
+      first.sendEmail.mockClear();
+
+      vi.resetModules();
+      const next = await loadService();
+      next.addNotification(
+        createNotifiable({ kind: NOTIFIABLE_KIND.runtimeError, id: 'same', message: 'new text' })
+      );
+      next.processBatchedNotifications();
+
+      const body = next.sendEmail.mock.calls[0][0];
+      expect(body).toContain('new text');
+      expect(body).not.toContain('old text');
+    });
+
+    it('keeps only errors: the next run raises event notifications again itself', async () => {
+      const props = installMockProperties();
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+      sendEmail.mockImplementationOnce(() => {
+        throw new Error('send failed');
+      });
+      addNotification(createNotifiable({ id: 'event', kind: NOTIFIABLE_KIND.eventNotification }));
+      addNotification(createNotifiable({ id: 'error', kind: NOTIFIABLE_KIND.runtimeError }));
+      expect(() => processBatchedNotifications()).toThrow('send failed');
+
+      const kept = JSON.parse(
+        props.getProperty(UNSENT_NOTIFICATIONS_PROPERTY) ?? '[]'
+      ) as Notifiable[];
+      expect(kept.map((n) => n.id)).toEqual(['error']);
+    });
+
+    it('does not fail a run that raised nothing itself when resending fails', async () => {
+      const props = installMockProperties();
+      const first = await loadService();
+      first.sendEmail.mockImplementation(() => {
+        throw new Error('send failed');
+      });
+      first.addNotification(createNotifiable({ id: 'kept', kind: NOTIFIABLE_KIND.runtimeError }));
+      expect(() => first.processBatchedNotifications()).toThrow('send failed');
+
+      vi.resetModules();
+      const next = await loadService();
+      expect(() => next.processBatchedNotifications()).not.toThrow();
+
+      const kept = JSON.parse(
+        props.getProperty(UNSENT_NOTIFICATIONS_PROPERTY) ?? '[]'
+      ) as Notifiable[];
+      expect(kept.map((n) => n.id)).toEqual(['kept']);
+      next.sendEmail.mockReset();
     });
   });
 

@@ -45,7 +45,7 @@ describe('applyRules', () => {
     );
 
     expect(caps.calendar.patch).toHaveBeenCalledTimes(1);
-    expect(caps.calendar.patch.mock.calls[0][0]).toMatchObject({
+    expect(caps.calendar.patch.mock.calls[0][1]).toMatchObject({
       transparency: 'transparent',
       reminders: { useDefault: false, overrides: [] },
     });
@@ -178,6 +178,14 @@ describe('applyRules when something keeps reverting an event', () => {
     expect(result).toBe(event);
     expect(addNotification).toHaveBeenCalledOnce();
     expect(vi.mocked(addNotification).mock.calls[0][0].message).toMatch(/keeps reverting/);
+  });
+
+  it('escapes the event title in the report, which is HTML', () => {
+    const event = { ...loggedAgo([20, 10, 1]), summary: 'Lunch & <b>' };
+
+    applyRules(event, makeFreeRule(), caps);
+
+    expect(vi.mocked(addNotification).mock.calls[0][0].message).toContain('Lunch &amp; &lt;b&gt;');
   });
 
   it('recognises the repeat when it is logged in the same millisecond as earlier ones', () => {

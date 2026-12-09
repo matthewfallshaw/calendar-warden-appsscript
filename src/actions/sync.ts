@@ -155,7 +155,7 @@ function updateSyncedEvent(
   const logMessage = `synced from ${caps.calendar.nameOf(sourceEvent.calendarId)}`;
   const eventWithLog = addEventLog(updatedEvent, logMessage);
 
-  caps.calendar.patch(eventWithLog);
+  caps.calendar.patch(existingEvent, eventWithLog);
 
   caps.log({
     level: LOG_LEVEL.info,

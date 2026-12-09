@@ -12,8 +12,8 @@ export function createCapabilities(): Capabilities {
         return upcomingEvents(calendarId);
       },
 
-      patch: (event: EventWithCalendarId): EventWithCalendarId => {
-        return patchCalendarEvent(event);
+      patch: (read: EventWithCalendarId, updated: EventWithCalendarId): EventWithCalendarId => {
+        return patchCalendarEvent(read, updated);
       },
 
       insert: (event: EventWithCalendarId, calendarId: string): EventWithCalendarId => {

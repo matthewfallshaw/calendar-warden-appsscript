@@ -1,13 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buttonParameters, lookUpEvents, pressButton } from '../../src/addon/message-card';
 import type { EventRef } from '../../src/actions/links';
-import { addNotification } from '../../src/notifications/service';
+import { addNotification, reportError } from '../../src/notifications/service';
 import type { EventWithCalendarId } from '../../src/types';
-import { NOTIFIABLE_KIND } from '../../src/types/rules';
 import { createMockEvent } from '../helpers/factories';
 import { createMockCapabilities } from '../helpers/mock-capabilities';
 
-vi.mock('../../src/notifications/service', () => ({ addNotification: vi.fn() }));
+vi.mock('../../src/notifications/service', () => ({
+  addNotification: vi.fn(),
+  reportError: vi.fn(),
+}));
 
 const lunchRef: EventRef = { calendarId: 'cal', eventId: 'lunch' };
 const gymRef: EventRef = { calendarId: 'cal', eventId: 'gym' };
@@ -23,10 +25,12 @@ function calendarOf(events: EventWithCalendarId[]): {
   const store = new Map(events.map((event) => [event.id, event]));
   const caps = createMockCapabilities();
   caps.calendar.get.mockImplementation((_cal: string, id: string) => store.get(id) ?? null);
-  caps.calendar.patch.mockImplementation((event: EventWithCalendarId) => {
-    store.set(event.id, event);
-    return event;
-  });
+  caps.calendar.patch.mockImplementation(
+    (_read: EventWithCalendarId, event: EventWithCalendarId) => {
+      store.set(event.id, event);
+      return event;
+    }
+  );
   return { caps, store };
 }
 
@@ -91,12 +95,13 @@ describe('the add-on card', () => {
     const result = pressButton(pressed('makeFree', lunchRef, caps), caps);
 
     expect(result.toast).toBe('Couldn’t make Free “Lunch”: Forbidden');
-    expect(addNotification).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: NOTIFIABLE_KIND.runtimeError,
-        message: expect.stringContaining('Forbidden'),
-      })
+    expect(reportError).toHaveBeenCalledOnce();
+    expect(reportError).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      new Error('Forbidden')
     );
+    expect(addNotification).not.toHaveBeenCalled();
     expect(result.rows.map((r) => r.found && r.state)).toEqual(['Busy', 'Busy']);
   });
 });

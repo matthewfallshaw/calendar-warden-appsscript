@@ -13,7 +13,7 @@ export function createMockCapabilities(): Capabilities & {
   return {
     calendar: {
       upcoming: vi.fn((): EventWithCalendarId[] => []),
-      patch: vi.fn((event: EventWithCalendarId) => event),
+      patch: vi.fn((_read: EventWithCalendarId, updated: EventWithCalendarId) => updated),
       insert: vi.fn((event: EventWithCalendarId, _calendarId: string) => ({
         ...event,
         id: event.id || 'new-event-id',
