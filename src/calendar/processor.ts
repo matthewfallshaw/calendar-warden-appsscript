@@ -1,3 +1,4 @@
+import { escapeHtml } from '../actions/links';
 import type { Capabilities } from '../capabilities';
 import { addNotification } from '../notifications/service';
 import { getRulesFromProperties } from '../rules/storage';
@@ -38,8 +39,8 @@ export function checkAndFixCalendar(calendarId: string, caps: Capabilities): Eve
 }
 
 function reportEventFailure(event: EventWithCalendarId, error: unknown): void {
-  const reason = error instanceof Error ? error.message : String(error);
-  const title = event.summary ?? 'no title';
+  const reason = escapeHtml(error instanceof Error ? error.message : String(error));
+  const title = escapeHtml(event.summary ?? 'no title');
   addNotification({
     kind: NOTIFIABLE_KIND.runtimeError,
     id: `event-failed-${event.calendarId}-${event.id}`,

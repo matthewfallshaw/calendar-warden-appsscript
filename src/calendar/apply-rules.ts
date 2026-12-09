@@ -1,5 +1,6 @@
 import type { Action } from '../actions/Action';
 import { applyActions } from '../actions/apply';
+import { escapeHtml } from '../actions/links';
 import { REPEAT_LIMIT, repeatedLogEntry } from '../actions/event-log';
 import { addNotification } from '../notifications/service';
 import type { Capabilities } from '../capabilities';
@@ -48,13 +49,13 @@ function refusingReverted(action: Action): Action {
 }
 
 function reportReverting(event: EventWithCalendarId, logged: string): void {
-  const title = event.summary ?? 'no title';
+  const title = escapeHtml(event.summary ?? 'no title');
   addNotification({
     kind: NOTIFIABLE_KIND.runtimeError,
     id: `event-reverting-${event.calendarId}-${event.id}-${logged}`,
     message:
       `<p>Event ${event.id} (${title}) keeps reverting: Calendar Warden has logged ` +
-      `"${logged}" on it ${REPEAT_LIMIT} times in the last day, so it has stopped. ` +
+      `"${escapeHtml(logged)}" on it ${REPEAT_LIMIT} times in the last day, so it has stopped. ` +
       'Something else may be changing the event back.</p>',
     timestamp: new Date(),
   });

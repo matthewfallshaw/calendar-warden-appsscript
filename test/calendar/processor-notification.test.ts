@@ -166,4 +166,26 @@ describe('checkAndFixCalendar notification integration', () => {
     expect(notification.kind).toBe(NOTIFIABLE_KIND.runtimeError);
     expect(notification.message).toContain('denied');
   });
+
+  it('escapes the event title and failure in the report, which is HTML', () => {
+    const { rules } = StringToRulesSchema.parse(
+      JSON.stringify([
+        { name: 'free', calendarId: '.*', matcher: { summaryRegex: '.*' }, actions: ['makeFree'] },
+      ])
+    );
+    vi.mocked(getRulesFromProperties).mockReturnValue({
+      ok: true,
+      value: { rules, notifiables: [] },
+    });
+    caps.calendar.upcoming = vi.fn(() => [createMockEvent({ id: 'bad', summary: 'A & <b>' })]);
+    caps.calendar.patch = vi.fn(() => {
+      throw new Error('no <access>');
+    });
+
+    checkAndFixCalendar(mockCalendarId, caps);
+
+    const { message } = vi.mocked(addNotification).mock.calls[0][0];
+    expect(message).toContain('A &amp; &lt;b&gt;');
+    expect(message).toContain('no &lt;access&gt;');
+  });
 });

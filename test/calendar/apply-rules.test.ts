@@ -180,6 +180,14 @@ describe('applyRules when something keeps reverting an event', () => {
     expect(vi.mocked(addNotification).mock.calls[0][0].message).toMatch(/keeps reverting/);
   });
 
+  it('escapes the event title in the report, which is HTML', () => {
+    const event = { ...loggedAgo([20, 10, 1]), summary: 'Lunch & <b>' };
+
+    applyRules(event, makeFreeRule(), caps);
+
+    expect(vi.mocked(addNotification).mock.calls[0][0].message).toContain('Lunch &amp; &lt;b&gt;');
+  });
+
   it('recognises the repeat when it is logged in the same millisecond as earlier ones', () => {
     vi.useFakeTimers({ now: new Date('2026-12-09T00:00:00Z') });
     try {
