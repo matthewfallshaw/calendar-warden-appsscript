@@ -1,9 +1,9 @@
 [
   {
-    "name": "Handle reserved slots",
+    "name": "Reserve time for personal",
     "calendarId": ".*",
     "matcher": {
-      "descriptionRegex": "reserved (personal|work|board)"
+      "descriptionRegex": "reserved personal"
     },
     "actions": [
       {
@@ -11,11 +11,47 @@
       },
       {
         "kind": "sync",
-        "targetCalendars": [
-          "personal@example.com",
-          "work@example.com",
-          "board@example.org"
-        ],
+        "targetCalendars": ["work@example.com", "board@example.org"],
+        "summaryTemplate": "Reserved",
+        "descriptionTemplate": "",
+        "transparency": "opaque"
+      }
+    ],
+    "continue": false
+  },
+  {
+    "name": "Reserve time for work",
+    "calendarId": ".*",
+    "matcher": {
+      "descriptionRegex": "reserved work"
+    },
+    "actions": [
+      {
+        "kind": "makeFree"
+      },
+      {
+        "kind": "sync",
+        "targetCalendars": ["personal@example.com", "board@example.org"],
+        "summaryTemplate": "Reserved",
+        "descriptionTemplate": "",
+        "transparency": "opaque"
+      }
+    ],
+    "continue": false
+  },
+  {
+    "name": "Reserve time for board",
+    "calendarId": ".*",
+    "matcher": {
+      "descriptionRegex": "reserved board"
+    },
+    "actions": [
+      {
+        "kind": "makeFree"
+      },
+      {
+        "kind": "sync",
+        "targetCalendars": ["personal@example.com", "work@example.com"],
         "summaryTemplate": "Reserved",
         "descriptionTemplate": "",
         "transparency": "opaque"

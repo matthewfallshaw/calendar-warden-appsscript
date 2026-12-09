@@ -9,7 +9,7 @@ The author is almost certainly the only current user of this system, so backward
 
 ## Architecture
 
-Setup, the rules format and deployment are in `README.md`.
+Setup, the rules format and deployment are in `README.md`; terms are defined in `GLOSSARY.md`.
 
 - **Entry points**: `src/entry-points.ts` holds every function Apps Script calls (triggers, `doGet`, the add-on). `src/index.ts` puts them on `globalThis`; it can only import, not export (Apps Script / Rollup limitation).
 - **Rules**: `src/rules/schema.ts` parses the `rules` Script Property into `Rule`s (`src/types/rules.ts`), one rule at a time, so an invalid rule becomes a notifiable and the rest still run. `src/calendar/apply-rules.ts` applies them to each upcoming event.

@@ -2,6 +2,8 @@
 
 A Google Apps Script that watches your Google Calendars and applies rules to upcoming events: make them free or busy, remove their alerts, copy them to other calendars, or email you about them. Notification emails let you fix an event with one click.
 
+Terms are defined in [`GLOSSARY.md`](GLOSSARY.md).
+
 ## Acting on a notification
 
 Each notification email links to the events it is about. For each event you can:
@@ -34,30 +36,23 @@ Every change is recorded on the event, in a `[[ Calendar Warden actions: … ]]`
 - `name`: shown in notifications.
 - `calendarId`: a regex matched against the event's calendar ID.
 - `matcher`: `summaryRegex`, `descriptionRegex` and/or `transparency` (`"opaque"` = busy, `"transparent"` = free), combinable with `and`, `or` and `not`.
-- `actions`: applied in order. Kinds are `makeFree`, `makeBusy`, `removeAlerts`, `notify` and `sync`; each is defined, with its options, in `src/actions/`.
+- `actions`: applied in order. Kinds are `makeFree`, `makeBusy`, `removeAlerts`, `notify` and `sync` (not ready for use: see [Limitations](#limitations)); each is defined, with its options, in `src/actions/`.
 - `continue` (optional): if `true`, later rules are also tried. Otherwise the first matching rule is the last.
 
 ```json
 [
   {
-    "name": "Handle reserved slots",
+    "name": "Auto-remove block alerts",
     "calendarId": ".*",
     "matcher": {
-      "descriptionRegex": "reserved (personal|work|board)"
+      "summaryRegex": "^[Bb]lock$"
     },
     "actions": [
       {
-        "kind": "makeFree"
-      },
-      {
-        "kind": "sync",
-        "targetCalendars": ["personal@example.com", "work@example.com", "board@example.org"],
-        "summaryTemplate": "Reserved",
-        "descriptionTemplate": "",
-        "transparency": "opaque"
+        "kind": "removeAlerts"
       }
     ],
-    "continue": false
+    "continue": true
   },
   {
     "name": "Notify on blocking family events",
@@ -77,7 +72,7 @@ Every change is recorded on the event, in a `[[ Calendar Warden actions: … ]]`
 ]
 ```
 
-`target-rules.json` is a fuller example, checked by the test suite. Template placeholders are listed in `templateContext` (`src/actions/notify.ts`) and `buildSyncContext` (`src/actions/sync.ts`); an unknown placeholder is left in the text as written.
+`target-rules.json` is a fuller example, checked by the test suite; its `sync` rules show the intended use, including reserving time for one context ([#48](https://github.com/matthewfallshaw/calendar-warden-appsscript/issues/48)), and don't yet work as intended. Template placeholders are listed in `templateContext` (`src/actions/notify.ts`) and `buildSyncContext` (`src/actions/sync.ts`); an unknown placeholder is left in the text as written.
 
 Invalid rules are reported by email; the valid ones still run.
 
@@ -101,6 +96,5 @@ clasp update-deployment <deploymentId> -V <version>
 ## Limitations
 
 - Only a calendar's next 50 events are processed.
-- `sync` looks for an existing copy among the target calendar's next 50 events, so a busier target calendar can get duplicate copies.
-- `sync` never deletes a copy, even when its source is deleted or stops matching.
+- `sync` is not ready for use: see the [`sync` issues](https://github.com/matthewfallshaw/calendar-warden-appsscript/issues?q=is%3Aopen+label%3Async). Reserving time for one context ([#48](https://github.com/matthewfallshaw/calendar-warden-appsscript/issues/48)) waits on them.
 - Recurring events are processed instance by instance, and `sync` copies each instance as its own event.
