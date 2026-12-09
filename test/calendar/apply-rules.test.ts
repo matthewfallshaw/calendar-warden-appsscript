@@ -45,7 +45,7 @@ describe('applyRules', () => {
     );
 
     expect(caps.calendar.patch).toHaveBeenCalledTimes(1);
-    expect(caps.calendar.patch.mock.calls[0][0]).toMatchObject({
+    expect(caps.calendar.patch.mock.calls[0][1]).toMatchObject({
       transparency: 'transparent',
       reminders: { useDefault: false, overrides: [] },
     });

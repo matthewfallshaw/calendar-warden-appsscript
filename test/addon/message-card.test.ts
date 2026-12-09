@@ -23,10 +23,12 @@ function calendarOf(events: EventWithCalendarId[]): {
   const store = new Map(events.map((event) => [event.id, event]));
   const caps = createMockCapabilities();
   caps.calendar.get.mockImplementation((_cal: string, id: string) => store.get(id) ?? null);
-  caps.calendar.patch.mockImplementation((event: EventWithCalendarId) => {
-    store.set(event.id, event);
-    return event;
-  });
+  caps.calendar.patch.mockImplementation(
+    (_read: EventWithCalendarId, event: EventWithCalendarId) => {
+      store.set(event.id, event);
+      return event;
+    }
+  );
   return { caps, store };
 }
 

@@ -87,7 +87,7 @@ describe('web handlers', () => {
 
       expect(caps.calendar.get).toHaveBeenCalledWith('test-calendar@example.com', 'test-event-id');
       expect(caps.calendar.patch).toHaveBeenCalledTimes(1);
-      expect(caps.calendar.patch.mock.calls[0][0].transparency).toBe('transparent');
+      expect(caps.calendar.patch.mock.calls[0][1].transparency).toBe('transparent');
       expect(rendered().status).toBe('success');
       expect(rendered().message).toContain('made <em>Free</em>');
     });
@@ -102,7 +102,7 @@ describe('web handlers', () => {
 
       doGet(mockRequest, caps);
 
-      expect(caps.calendar.patch.mock.calls[0][0].transparency).toBe(want);
+      expect(caps.calendar.patch.mock.calls[0][1].transparency).toBe(want);
       expect(rendered().status).toBe('success');
     });
 

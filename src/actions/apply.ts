@@ -27,7 +27,7 @@ export function applyActions(
     jobs.push(...result.jobs);
   }
 
-  const stored = dirty ? caps.calendar.patch(current) : current;
+  const stored = dirty ? caps.calendar.patch(event, current) : current;
 
   for (const job of jobs) {
     try {

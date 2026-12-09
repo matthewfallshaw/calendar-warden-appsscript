@@ -202,7 +202,7 @@ describe('Sync Action', () => {
       expect(lastLogCallOrder).toBeLessThan(firstPatchCallOrder);
 
       // Verify: the event passed to patch should contain the log
-      const eventPassedToPatch = (caps.calendar.patch as ReturnType<typeof vi.fn>).mock.calls[0][0];
+      const eventPassedToPatch = (caps.calendar.patch as ReturnType<typeof vi.fn>).mock.calls[0][1];
       expect(eventPassedToPatch.extendedProperties?.private?.['calendarWarden.log']).toBeDefined();
     });
   });

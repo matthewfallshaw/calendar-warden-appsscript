@@ -42,12 +42,21 @@ describe('applyActions', () => {
 
     expect(seen).toEqual(['A']);
     expect(caps.calendar.patch).toHaveBeenCalledTimes(1);
-    expect(caps.calendar.patch.mock.calls[0][0]).toMatchObject({ summary: 'A', location: 'L' });
+    expect(caps.calendar.patch.mock.calls[0][1]).toMatchObject({ summary: 'A', location: 'L' });
     expect(result).toMatchObject({ summary: 'A', location: 'L' });
   });
 
+  it('patches from the event as read, so only the actions’ changes are sent', () => {
+    applyActions([setSummary('A'), setLocation('L')], event, caps);
+
+    expect(caps.calendar.patch.mock.calls[0][0]).toBe(event);
+  });
+
   it('returns the event as the calendar stored it', () => {
-    caps.calendar.patch = vi.fn((e: EventWithCalendarId) => ({ ...e, etag: 'stored' }));
+    caps.calendar.patch = vi.fn((_read: EventWithCalendarId, e: EventWithCalendarId) => ({
+      ...e,
+      etag: 'stored',
+    }));
 
     expect(applyActions([setSummary('A')], event, caps).etag).toBe('stored');
   });
