@@ -5,47 +5,44 @@ import type { EventWithCalendarId } from '../types';
 import { processTemplate } from '../utils/templates';
 import type { Action, ActionSchemaType } from './Action';
 import { addEventLog } from './event-log';
+import { TRANSPARENCY } from '../types/rules';
 
 const ACTION_KIND = 'sync' as const;
 
-// Type for sync configuration after Zod parsing
-type SyncConfig = {
-  kind: 'sync';
-  targetCalendarId: string;
-  excludeFields?: string[];
-  summaryTemplate?: string;
-  descriptionTemplate?: string;
-  eventLogTemplate?: string;
-};
+const SyncInvocationSchema = z.object({
+  kind: z.literal(ACTION_KIND),
+  targetCalendars: z
+    .array(z.string().min(1, 'Target calendar ID cannot be empty'))
+    .min(1, 'At least one target calendar is required'),
+  excludeFields: z.array(z.string()).optional(),
+  summaryTemplate: z.string().optional(),
+  descriptionTemplate: z.string().optional(),
+  /** Transparency of the copies; defaults to the source event's. */
+  transparency: z.enum([TRANSPARENCY.transparent, TRANSPARENCY.opaque]).optional(),
+});
+
+type SyncInvocation = z.infer<typeof SyncInvocationSchema>;
+
+/** One sync invocation, resolved to a single target calendar. */
+type SyncConfig = Omit<SyncInvocation, 'targetCalendars'> & { targetCalendarId: string };
 
 // Constants for sync tracking
 const SYNC_SOURCE_EVENT_ID_PROPERTY = 'calendarWarden.sourceEventId';
 const SYNC_SOURCE_CALENDAR_ID_PROPERTY = 'calendarWarden.sourceCalendarId';
 
-export const syncSchema: ActionSchemaType = z
-  .object({
-    kind: z.literal(ACTION_KIND),
-    targetCalendarId: z.string().min(1, 'Target calendar ID is required'),
-    excludeFields: z.array(z.string()).optional(),
-    summaryTemplate: z.string().optional(),
-    descriptionTemplate: z.string().optional(),
-    eventLogTemplate: z.string().optional(),
-  })
-  .transform(
-    (invocation): Action =>
-      (sourceEvent: EventWithCalendarId) => ({
-        updatedEvent: sourceEvent,
-        dirty: false,
-        jobs: [
-          {
-            label: ACTION_KIND,
-            run: (caps: Capabilities) => {
-              syncEventToCalendar(caps, sourceEvent, invocation);
-            },
-          },
-        ],
-      })
-  );
+export const syncSchema: ActionSchemaType = SyncInvocationSchema.transform(
+  ({ targetCalendars, ...invocation }): Action =>
+    (sourceEvent: EventWithCalendarId) => ({
+      updatedEvent: sourceEvent,
+      dirty: false,
+      jobs: targetCalendars.map((targetCalendarId) => ({
+        label: `${ACTION_KIND} → ${targetCalendarId}`,
+        run: (caps: Capabilities) => {
+          syncEventToCalendar(caps, sourceEvent, { ...invocation, targetCalendarId });
+        },
+      })),
+    })
+);
 
 /**
  * Build context for sync template processing
@@ -216,6 +213,10 @@ function buildSyncedEventFromSource(
   if (config.summaryTemplate && syncedEvent.summary) {
     const context = buildSyncContext(sourceEvent, config);
     syncedEvent.summary = processTemplate(config.summaryTemplate, context);
+  }
+
+  if (config.transparency) {
+    syncedEvent.transparency = config.transparency;
   }
 
   // Apply description transformation

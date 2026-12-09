@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { StringToRulesSchema } from '../../src/rules/schema';
 
 // Mock the getCalendarWardenSignature function
@@ -150,5 +152,16 @@ describe('StringToRulesSchema', () => {
       expect(result.notifiables[0].timestamp).toBeInstanceOf(Date);
       expect(result.notifiables[0].timestamp.getTime()).toBeCloseTo(Date.now(), -2); // Within ~100ms
     });
+  });
+});
+
+describe('target-rules.json', () => {
+  it('is valid', () => {
+    const json = readFileSync(join(__dirname, '../../target-rules.json'), 'utf8');
+
+    const { rules, notifiables } = StringToRulesSchema.parse(json);
+
+    expect(notifiables).toEqual([]);
+    expect(rules).toHaveLength(JSON.parse(json).length);
   });
 });

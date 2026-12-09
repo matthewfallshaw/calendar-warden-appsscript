@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Action, ActionResult, Job } from '../../src/actions/Action';
-import { applyAction, createSimpleAction } from '../../src/actions/utils';
+import { applyAction } from '../../src/actions/utils';
 import type { EventWithCalendarId } from '../../src/types';
 import { createMockCapabilities } from '../helpers/mock-capabilities';
 
@@ -113,29 +113,6 @@ describe('action utils', () => {
       applyAction(action, mockEvent, caps);
 
       expect(order).toEqual(['first', 'second']);
-    });
-  });
-
-  describe('createSimpleAction', () => {
-    it('should create a function for makeFree', () => {
-      const action = createSimpleAction('makeFree');
-      expect(typeof action).toBe('function');
-    });
-
-    it('should create a function for makeBusy', () => {
-      const action = createSimpleAction('makeBusy');
-      expect(typeof action).toBe('function');
-    });
-
-    it('should create a function for removeAlerts', () => {
-      const action = createSimpleAction('removeAlerts');
-      expect(typeof action).toBe('function');
-    });
-
-    it('should throw for unsupported action types', () => {
-      expect(() => createSimpleAction('notify')).toThrow(/Unsupported simple action/);
-      expect(() => createSimpleAction('sync')).toThrow(/Unsupported simple action/);
-      expect(() => createSimpleAction('invalid')).toThrow(/Unsupported simple action/);
     });
   });
 });

@@ -2,8 +2,8 @@ import { z } from 'zod';
 import type { Action, UrlAction } from './Action';
 
 /**
- * Define an action that needs no configuration. In rules it is written as its bare kind,
- * e.g. "makeFree".
+ * Define an action that needs no configuration. Rules may write it as its bare kind,
+ * `"makeFree"`, or like a configured action, `{"kind": "makeFree"}`.
  */
 export function urlAction<K extends string>(
   kind: K,
@@ -12,7 +12,10 @@ export function urlAction<K extends string>(
 ): UrlAction<K> {
   return {
     kind,
-    schema: z.literal(kind).transform((): Action => action),
+    action,
+    schema: z
+      .union([z.literal(kind), z.strictObject({ kind: z.literal(kind) })])
+      .transform((): Action => action),
     ...text,
   };
 }

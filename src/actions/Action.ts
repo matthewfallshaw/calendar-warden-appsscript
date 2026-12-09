@@ -32,6 +32,7 @@ export type ActionSchemaType = z.ZodType<Action>;
  */
 export type UrlAction<K extends string = string> = {
   kind: K;
+  action: Action;
   schema: ActionSchemaType;
   /** HTML anchor text for a link that applies the action, e.g. "make <em>Free</em>" */
   linkText: string;

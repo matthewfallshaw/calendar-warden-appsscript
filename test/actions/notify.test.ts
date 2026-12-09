@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ACTION_REGISTRY } from '../../src/actions/registry';
+import { ActionSchema } from '../../src/actions/registry';
 import { addNotification } from '../../src/notifications/service';
 import type { EventWithCalendarId, Notifiable } from '../../src/types';
 import { createMockEvent } from '../helpers/factories';
@@ -16,7 +16,7 @@ vi.mock('../../src/config/properties', () => ({
 const EMAIL_EVENT_PATTERN = /data-calendar-id="([^"]+)" +data-event-id="([^"]+)"/g;
 
 function notifyAbout(event: EventWithCalendarId, template: string): Notifiable {
-  const action = ACTION_REGISTRY.notify.parse({ kind: 'notify', template });
+  const action = ActionSchema.parse({ kind: 'notify', template });
   action(event).jobs.forEach((job) => job.run(createMockCapabilities()));
   expect(addNotification).toHaveBeenCalledTimes(1);
   return vi.mocked(addNotification).mock.calls[0][0];

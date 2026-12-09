@@ -8,23 +8,9 @@ import type {
 import type { Capabilities } from '../capabilities';
 import { validParams } from '../utils/validation';
 import { jsonOut } from '../utils/formatting';
-import { createSimpleAction, applyAction } from '../actions/utils';
-import { ActionKind, ACTION_KIND } from '../actions/registry';
+import { applyAction } from '../actions/utils';
+import { findUrlAction, URL_ACTIONS } from '../actions/registry';
 import { standardTemplate, responseStandard } from './templates';
-
-/**
- * Check if an action is valid
- */
-function isValidAction(action: string): action is ActionKind {
-  return Object.values(ACTION_KIND).includes(action as ActionKind);
-}
-
-/** Human-readable messages for simple actions applied via doGet */
-const SIMPLE_ACTION_MESSAGES: Record<string, string> = {
-  makeFree: 'made <em>Free</em>',
-  makeBusy: 'made <em>Busy</em>',
-  removeAlerts: 'alerts removed',
-};
 
 export function responseInvalidParams(request: Request): GoogleAppsScript.HTML.HtmlOutput {
   let message = '<p>Missing parameters:</p>\n<ol>\n';
@@ -99,16 +85,14 @@ export function doGet(request: Request, caps: Capabilities): GoogleAppsScript.HT
   try {
     console.log(`doGet: processing ${params.action} for event ${params.eventId}`);
 
-    // Validate the action
-    if (!isValidAction(params.action)) {
-      throw new Error(`Unknown action: ${params.action}`);
+    const urlAction = findUrlAction(params.action);
+    if (!urlAction) {
+      const known = URL_ACTIONS.map((action) => action.kind).join(', ');
+      throw new Error(`Unknown action: ${params.action}. Links can apply: ${known}.`);
     }
 
-    // Create and apply the action
-    const action = createSimpleAction(params.action);
-    const result = applyAction(action, event, caps);
-    const message = SIMPLE_ACTION_MESSAGES[params.action] || params.action;
-    return responseSuccess({ event: result.updatedEvent, message });
+    const result = applyAction(urlAction.action, event, caps);
+    return responseSuccess({ event: result.updatedEvent, message: urlAction.doneMessage });
   } catch (err: unknown) {
     return responseError(request, event, err);
   }

@@ -9,16 +9,7 @@ import {
 import type { Request, EventWithCalendarId, Report } from '../../src/types';
 import { createMockCapabilities } from '../helpers/mock-capabilities';
 
-// Mock dependencies
-vi.mock('../../src/utils/validation', () => ({
-  validParams: vi.fn(),
-}));
-
-vi.mock('../../src/actions/utils', () => ({
-  createSimpleAction: vi.fn(),
-  applyAction: vi.fn(),
-}));
-
+// HtmlService is not available under test
 vi.mock('../../src/web/templates', () => ({
   standardTemplate: vi.fn(),
   responseStandard: vi.fn(),
@@ -28,10 +19,8 @@ vi.mock('../../src/utils/formatting', () => ({
   jsonOut: vi.fn(),
 }));
 
-import { validParams } from '../../src/utils/validation';
 import { standardTemplate, responseStandard } from '../../src/web/templates';
 import { jsonOut } from '../../src/utils/formatting';
-import { createSimpleAction, applyAction } from '../../src/actions/utils';
 
 describe('web handlers', () => {
   let mockRequest: Request;
@@ -76,92 +65,83 @@ describe('web handlers', () => {
     vi.clearAllMocks();
 
     // Setup default mock implementations
-    vi.mocked(validParams).mockReturnValue(true);
-    // doGet now uses caps.calendar.get instead of getCalendarEvent
     caps.calendar.get = vi.fn(() => mockEvent);
-    vi.mocked(standardTemplate).mockReturnValue({
-      status: '',
-      message: '',
-      detail: '',
-    });
+    vi.mocked(standardTemplate).mockImplementation(
+      () => ({ status: '', message: '', detail: '' }) as any
+    );
     vi.mocked(responseStandard).mockReturnValue(mockHtmlOutput);
     vi.mocked(jsonOut).mockReturnValue('{"mocked": "json"}');
-
-    vi.mocked(createSimpleAction).mockReturnValue({
-      type: 'makeFree',
-      transform: vi.fn((event) => ({ ...event, transparency: 'transparent' })),
-      eventLogTemplate: vi.fn(() => 'made free'),
-    });
-    vi.mocked(applyAction).mockReturnValue({
-      event: { ...mockEvent, transparency: 'transparent' },
-    });
   });
 
   describe('doGet', () => {
-    it('should successfully process valid request', () => {
-      const result = doGet(mockRequest, caps);
+    /** The template doGet rendered (standardTemplate is mocked to return a plain object). */
+    function rendered(): { status: string; message: string } {
+      return vi.mocked(responseStandard).mock.calls.at(-1)![0] as unknown as {
+        status: string;
+        message: string;
+      };
+    }
 
-      expect(validParams).toHaveBeenCalledWith(mockRequest.parameter);
-      expect(caps.calendar.get).toHaveBeenCalledWith('test-calendar@example.com', 'test-event-id');
-      expect(createSimpleAction).toHaveBeenCalledWith('makeFree');
-      expect(applyAction).toHaveBeenCalled();
-      expect(console.log).toHaveBeenCalledWith(
-        'doGet: processing makeFree for event test-event-id'
-      );
-      expect(result).toBe(mockHtmlOutput);
-    });
-
-    it('should return invalid params response for invalid parameters', () => {
-      vi.mocked(validParams).mockReturnValue(false);
-
-      const result = doGet(mockRequest, caps);
-
-      expect(validParams).toHaveBeenCalledWith(mockRequest.parameter);
-      expect(caps.calendar.get).not.toHaveBeenCalled();
-      expect(result).toBe(mockHtmlOutput);
-    });
-
-    it('should return event not found response when event is null', () => {
-      caps.calendar.get = vi.fn(() => null);
-
-      const result = doGet(mockRequest, caps);
+    it('applies the action and reports success', () => {
+      doGet(mockRequest, caps);
 
       expect(caps.calendar.get).toHaveBeenCalledWith('test-calendar@example.com', 'test-event-id');
-      expect(result).toBe(mockHtmlOutput);
+      expect(caps.calendar.patch).toHaveBeenCalledTimes(1);
+      expect(caps.calendar.patch.mock.calls[0][0].transparency).toBe('transparent');
+      expect(rendered().status).toBe('success');
+      expect(rendered().message).toContain('made <em>Free</em>');
     });
 
-    it('should handle errors in action processing', () => {
-      const error = new Error('Action failed');
-      vi.mocked(applyAction).mockImplementation(() => {
-        throw error;
-      });
-
-      const result = doGet(mockRequest, caps);
-
-      expect(applyAction).toHaveBeenCalled();
-      expect(result).toBe(mockHtmlOutput);
-    });
-
-    it('should handle different action types', () => {
-      mockRequest.parameter.action = 'makeBusy';
+    it.each([
+      ['makefree', 'transparent'],
+      ['makebusy', 'opaque'],
+      ['MAKEFREE', 'transparent'],
+    ])('accepts action=%s case-insensitively (old emails link in lower case)', (action, want) => {
+      mockEvent.transparency = want === 'opaque' ? 'transparent' : 'opaque';
+      mockRequest.parameter.action = action;
 
       doGet(mockRequest, caps);
 
-      expect(createSimpleAction).toHaveBeenCalledWith('makeBusy');
-      expect(applyAction).toHaveBeenCalled();
-      expect(console.log).toHaveBeenCalledWith(
-        'doGet: processing makeBusy for event test-event-id'
-      );
+      expect(caps.calendar.patch.mock.calls[0][0].transparency).toBe(want);
+      expect(rendered().status).toBe('success');
     });
 
-    it('should handle unknown actions with error', () => {
-      mockRequest.parameter.action = 'unknownAction';
+    it('reports missing parameters without touching the calendar', () => {
+      mockRequest.parameter.eventId = '';
 
-      const result = doGet(mockRequest, caps);
+      doGet(mockRequest, caps);
 
-      expect(createSimpleAction).not.toHaveBeenCalled();
-      expect(applyAction).not.toHaveBeenCalled();
-      expect(result).toBeDefined();
+      expect(caps.calendar.get).not.toHaveBeenCalled();
+      expect(rendered().status).toBe('error');
+    });
+
+    it('reports an event it cannot find', () => {
+      caps.calendar.get = vi.fn(() => null);
+
+      doGet(mockRequest, caps);
+
+      expect(rendered().message).toContain('Event not found');
+    });
+
+    it('reports an action that cannot run from a link, without patching', () => {
+      mockRequest.parameter.action = 'notify';
+
+      doGet(mockRequest, caps);
+
+      expect(caps.calendar.patch).not.toHaveBeenCalled();
+      expect(rendered().status).toBe('error');
+      expect(rendered().message).toContain('notify');
+    });
+
+    it('reports a failed patch as an error', () => {
+      caps.calendar.patch = vi.fn(() => {
+        throw new Error('Calendar said no');
+      });
+
+      doGet(mockRequest, caps);
+
+      expect(rendered().status).toBe('error');
+      expect(rendered().message).toContain('Calendar said no');
     });
   });
 

@@ -57,7 +57,7 @@ describe('Sync Action', () => {
     it('should parse valid sync configuration into a function', () => {
       const config = {
         kind: 'sync' as const,
-        targetCalendarId: 'target@example.com',
+        targetCalendars: ['target@example.com'],
       };
 
       const action = syncSchema.parse(config);
@@ -65,23 +65,19 @@ describe('Sync Action', () => {
       expect(typeof action).toBe('function');
     });
 
-    it('should require targetCalendarId', () => {
-      const invalidConfig = {
-        kind: 'sync' as const,
-        targetCalendarId: '',
-      };
-
-      expect(() => syncSchema.parse(invalidConfig)).toThrow();
+    it('should require at least one, non-empty, target calendar', () => {
+      expect(() => syncSchema.parse({ kind: 'sync', targetCalendars: [] })).toThrow();
+      expect(() => syncSchema.parse({ kind: 'sync', targetCalendars: [''] })).toThrow();
     });
 
     it('should accept optional fields', () => {
       const config = {
         kind: 'sync' as const,
-        targetCalendarId: 'target@example.com',
+        targetCalendars: ['target@example.com'],
         excludeFields: ['location', 'attachments'],
         summaryTemplate: '{{event.summary}} (copy)',
         descriptionTemplate: 'Synced: {{event.description}}',
-        eventLogTemplate: 'synced from {{calendar.source.id}}',
+        transparency: 'opaque',
       };
 
       const action = syncSchema.parse(config);
@@ -91,7 +87,7 @@ describe('Sync Action', () => {
 
   describe('action result shape', () => {
     it('should not modify source event (dirty: false)', () => {
-      const config = { kind: 'sync' as const, targetCalendarId };
+      const config = { kind: 'sync' as const, targetCalendars: [targetCalendarId] };
       const action = syncSchema.parse(config);
 
       const result = action(sourceEvent);
@@ -101,13 +97,50 @@ describe('Sync Action', () => {
     });
 
     it('should produce exactly one job', () => {
-      const config = { kind: 'sync' as const, targetCalendarId };
+      const config = { kind: 'sync' as const, targetCalendars: [targetCalendarId] };
       const action = syncSchema.parse(config);
 
       const result = action(sourceEvent);
 
       expect(result.jobs).toHaveLength(1);
-      expect(result.jobs[0].label).toBe('sync');
+      expect(result.jobs[0].label).toBe(`sync → ${targetCalendarId}`);
+    });
+  });
+
+  describe('multiple targets', () => {
+    it('makes one job per target calendar, each writing to its own target', () => {
+      const action = syncSchema.parse({ kind: 'sync', targetCalendars: ['a@x.com', 'b@x.com'] });
+
+      const result = action(sourceEvent);
+      result.jobs.forEach((job) => job.run(caps));
+
+      expect(result.jobs).toHaveLength(2);
+      expect(caps.calendar.insert.mock.calls.map((call) => call[1])).toEqual([
+        'a@x.com',
+        'b@x.com',
+      ]);
+    });
+  });
+
+  describe('transparency', () => {
+    it("sets the copy's transparency when configured", () => {
+      const freeSource = { ...sourceEvent, transparency: 'transparent' };
+
+      runSyncJob(freeSource, {
+        kind: 'sync',
+        targetCalendars: [targetCalendarId],
+        transparency: 'opaque',
+      });
+
+      expect(caps.calendar.insert.mock.calls[0][0].transparency).toBe('opaque');
+    });
+
+    it("keeps the source's transparency otherwise", () => {
+      const freeSource = { ...sourceEvent, transparency: 'transparent' };
+
+      runSyncJob(freeSource, { kind: 'sync', targetCalendars: [targetCalendarId] });
+
+      expect(caps.calendar.insert.mock.calls[0][0].transparency).toBe('transparent');
     });
   });
 
@@ -118,7 +151,7 @@ describe('Sync Action', () => {
       // Setup: no existing events in target calendar
       caps.calendar.upcoming = vi.fn(() => []);
 
-      runSyncJob(sourceEvent, { kind: 'sync', targetCalendarId });
+      runSyncJob(sourceEvent, { kind: 'sync', targetCalendars: [targetCalendarId] });
 
       // Verify: addEventLog called BEFORE caps.calendar.insert
       const addEventLogCalls = vi.mocked(addEventLog).mock.calls;
@@ -153,7 +186,7 @@ describe('Sync Action', () => {
 
       caps.calendar.upcoming = vi.fn(() => [existingEvent]);
 
-      runSyncJob(sourceEvent, { kind: 'sync', targetCalendarId });
+      runSyncJob(sourceEvent, { kind: 'sync', targetCalendars: [targetCalendarId] });
 
       // Verify: addEventLog called BEFORE caps.calendar.patch
       const addEventLogCalls = vi.mocked(addEventLog).mock.calls;
@@ -182,7 +215,7 @@ describe('Sync Action', () => {
         sourceEvent
       );
 
-      runSyncJob(alreadySyncedEvent, { kind: 'sync', targetCalendarId });
+      runSyncJob(alreadySyncedEvent, { kind: 'sync', targetCalendars: [targetCalendarId] });
 
       // Should not call insert or patch
       expect(caps.calendar.insert).not.toHaveBeenCalled();
@@ -195,7 +228,7 @@ describe('Sync Action', () => {
       // Setup: no existing events in target calendar
       caps.calendar.upcoming = vi.fn(() => []);
 
-      runSyncJob(sourceEvent, { kind: 'sync', targetCalendarId });
+      runSyncJob(sourceEvent, { kind: 'sync', targetCalendars: [targetCalendarId] });
 
       // Verify: created event has source tracking properties
       expect(caps.calendar.insert).toHaveBeenCalled();
