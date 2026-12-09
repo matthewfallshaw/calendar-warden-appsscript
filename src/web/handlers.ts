@@ -8,7 +8,7 @@ import type {
 import type { Capabilities } from '../capabilities';
 import { validParams } from '../utils/validation';
 import { jsonOut } from '../utils/formatting';
-import { applyAction } from '../actions/utils';
+import { applyActions } from '../actions/apply';
 import { findUrlAction, URL_ACTIONS } from '../actions/registry';
 import { standardTemplate, responseStandard } from './templates';
 
@@ -91,8 +91,8 @@ export function doGet(request: Request, caps: Capabilities): GoogleAppsScript.HT
       throw new Error(`Unknown action: ${params.action}. Links can apply: ${known}.`);
     }
 
-    const result = applyAction(urlAction.action, event, caps);
-    return responseSuccess({ event: result.updatedEvent, message: urlAction.doneMessage });
+    const updated = applyActions([urlAction.action], event, caps);
+    return responseSuccess({ event: updated, message: urlAction.doneMessage });
   } catch (err: unknown) {
     return responseError(request, event, err);
   }

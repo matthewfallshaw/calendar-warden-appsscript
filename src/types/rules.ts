@@ -33,6 +33,7 @@ export const NOTIFIABLE_KIND = {
   jsonParseError: 'jsonParseError',
   ruleValidationError: 'ruleValidationError',
   eventNotification: 'eventNotification',
+  runtimeError: 'runtimeError',
 } as const;
 
 export type NotifiableKind = (typeof NOTIFIABLE_KIND)[keyof typeof NOTIFIABLE_KIND];

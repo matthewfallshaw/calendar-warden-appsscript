@@ -88,6 +88,7 @@ function sendBatchedEmail(notifications: Notifiable[]): void {
     [NOTIFIABLE_KIND.jsonParseError]: 'Configuration Errors',
     [NOTIFIABLE_KIND.ruleValidationError]: 'Rule Validation Errors',
     [NOTIFIABLE_KIND.eventNotification]: 'Event Notifications',
+    [NOTIFIABLE_KIND.runtimeError]: 'Errors',
   };
 
   // Add sections for each notification kind

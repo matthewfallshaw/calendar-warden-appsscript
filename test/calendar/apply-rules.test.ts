@@ -1,0 +1,117 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { applyRules } from '../../src/calendar/apply-rules';
+import { StringToRulesSchema } from '../../src/rules/schema';
+import type { EventWithCalendarId, Rule } from '../../src/types';
+import { createMockEvent } from '../helpers/factories';
+import { createMockCapabilities } from '../helpers/mock-capabilities';
+
+vi.mock('../../src/notifications/service', () => ({ addNotification: vi.fn() }));
+
+function rules(json: unknown[]): Rule[] {
+  const parsed = StringToRulesSchema.parse(JSON.stringify(json));
+  expect(parsed.notifiables).toEqual([]);
+  return parsed.rules;
+}
+
+describe('applyRules', () => {
+  let caps: ReturnType<typeof createMockCapabilities>;
+  let event: EventWithCalendarId;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    caps = createMockCapabilities();
+    event = createMockEvent({
+      calendarId: 'me@example.com',
+      summary: 'Reclaim task',
+      description: 'This event was created by Reclaim',
+      transparency: undefined,
+      reminders: { useDefault: true },
+    });
+  });
+
+  it('patches an event once per matching rule, however many actions change it', () => {
+    const result = applyRules(
+      event,
+      rules([
+        {
+          name: 'Reclaim',
+          calendarId: '.*',
+          matcher: { descriptionRegex: 'created by Reclaim' },
+          actions: ['removeAlerts', 'makeFree'],
+        },
+      ]),
+      caps
+    );
+
+    expect(caps.calendar.patch).toHaveBeenCalledTimes(1);
+    expect(caps.calendar.patch.mock.calls[0][0]).toMatchObject({
+      transparency: 'transparent',
+      reminders: { useDefault: false, overrides: [] },
+    });
+    expect(result.transparency).toBe('transparent');
+  });
+
+  it('matches later rules against the event as earlier rules left it', () => {
+    const result = applyRules(
+      event,
+      rules([
+        {
+          name: 'Reclaim',
+          calendarId: '.*',
+          matcher: { descriptionRegex: 'created by Reclaim' },
+          actions: ['makeFree'],
+          continue: true,
+        },
+        {
+          name: 'Busy events get alerts removed',
+          calendarId: '.*',
+          matcher: { transparency: 'opaque' },
+          actions: ['removeAlerts'],
+        },
+      ]),
+      caps
+    );
+
+    expect(caps.calendar.patch).toHaveBeenCalledTimes(1);
+    expect(result.reminders).toEqual({ useDefault: true });
+  });
+
+  it('stops after the first matching rule unless it says continue', () => {
+    const ruleSet = (continueAfterFirst: boolean) =>
+      rules([
+        {
+          name: 'first',
+          calendarId: '.*',
+          matcher: { summaryRegex: 'Reclaim' },
+          actions: ['removeAlerts'],
+          continue: continueAfterFirst,
+        },
+        {
+          name: 'second',
+          calendarId: '.*',
+          matcher: { summaryRegex: 'Reclaim' },
+          actions: ['makeFree'],
+        },
+      ]);
+
+    expect(applyRules(event, ruleSet(false), caps).transparency).toBeUndefined();
+    expect(applyRules(event, ruleSet(true), caps).transparency).toBe('transparent');
+  });
+
+  it('skips rules for other calendars', () => {
+    applyRules(
+      event,
+      rules([
+        {
+          name: 'other',
+          calendarId: '^other@',
+          matcher: { summaryRegex: '.*' },
+          actions: ['makeFree'],
+        },
+      ]),
+      caps
+    );
+
+    expect(caps.calendar.patch).not.toHaveBeenCalled();
+  });
+});

@@ -1,9 +1,9 @@
-import { applyAction } from '../actions/registry';
 import type { Capabilities } from '../capabilities';
 import { addNotification, processBatchedNotifications } from '../notifications/service';
-import { evaluateRecursiveMatcher } from '../rules/recursive-matcher';
 import { getRulesFromProperties } from '../rules/storage';
 import type { EventWithCalendarId } from '../types';
+import { NOTIFIABLE_KIND } from '../types/rules';
+import { applyRules } from './apply-rules';
 
 /**
  * checkAndFixCalendar
@@ -21,38 +21,15 @@ export function checkAndFixCalendar(calendarId: string, caps: Capabilities): Eve
   // Send any rule validation notifications
   notifiables.forEach((notifiable) => addNotification(notifiable));
 
-  // Process events with valid rules
   const events = caps.calendar.upcoming(calendarId);
   const processedEvents = events.map((event) => {
-    let currentEvent = event;
-
-    for (const rule of rules) {
-      // Check calendar ID match first
-      if (!rule.calendarId.test(event.calendarId)) {
-        continue;
-      }
-
-      // Then check if event matches rule conditions
-      if (evaluateRecursiveMatcher(rule.matcher, currentEvent)) {
-        console.log(`event: ${currentEvent.id} matched ${rule.name}`);
-
-        // Apply each action in sequence
-        for (const action of rule.actions) {
-          const result = applyAction(action, currentEvent, caps);
-          currentEvent = result.updatedEvent;
-        }
-
-        // If continue is false or not set, stop processing additional rules
-        if (!rule.continue) {
-          break;
-        }
-      }
+    try {
+      return applyRules(event, rules, caps);
+    } catch (error) {
+      reportEventFailure(event, error);
+      return event;
     }
-
-    return currentEvent;
   });
-
-  // Rule validation errors are now handled above through the notification system
 
   console.log(`checkAndFixCalendar: processed ${processedEvents.length} events`);
 
@@ -61,4 +38,15 @@ export function checkAndFixCalendar(calendarId: string, caps: Capabilities): Eve
 
   // Return all processed events - notification handling is now done through rule actions
   return processedEvents;
+}
+
+function reportEventFailure(event: EventWithCalendarId, error: unknown): void {
+  const reason = error instanceof Error ? error.message : String(error);
+  const title = event.summary ?? 'no title';
+  addNotification({
+    kind: NOTIFIABLE_KIND.runtimeError,
+    id: `event-failed-${event.calendarId}-${event.id}`,
+    message: `<p>Applying rules to event ${event.id} (${title}) failed: ${reason}</p>`,
+    timestamp: new Date(),
+  });
 }

@@ -30,6 +30,3 @@ export const ActionSchema = z.union(
 export function findUrlAction(kind: string): UrlAction | undefined {
   return URL_ACTIONS.find((action) => action.kind.toLowerCase() === kind.toLowerCase());
 }
-
-// Re-export functions from utils for convenience
-export { applyAction } from './utils';

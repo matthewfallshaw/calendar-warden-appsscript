@@ -1,6 +1,6 @@
 import type { Capabilities } from '../capabilities';
 import { GmailTags } from '../config/constants';
-import { applyAction } from '../actions/utils';
+import { applyActions } from '../actions/apply';
 import { makeBusy } from '../actions/make-busy';
 import { makeFree } from '../actions/make-free';
 
@@ -36,18 +36,18 @@ export function checkEmailAccount(caps: Capabilities): void {
           if (event) {
             if (tag === GmailTags.MakeFree) {
               console.log(`email: processing TAG_MAKE_FREE for event ${eventId}`);
-              const result = applyAction(makeFree.action, event, caps);
+              const updated = applyActions([makeFree.action], event, caps);
               console.info({
                 'From checkEmailAccount:':
-                  `Event ${result.updatedEvent.htmlLink} made free ` +
+                  `Event ${updated.htmlLink} made free ` +
                   `(from email subject:\"${message.getSubject()}\")`,
               });
             } else {
               console.log(`email: processing TAG_MAKE_BUSY for event ${eventId}`);
-              const result = applyAction(makeBusy.action, event, caps);
+              const updated = applyActions([makeBusy.action], event, caps);
               console.info({
                 'From checkEmailAccount:':
-                  `Event ${result.updatedEvent.htmlLink} made busy ` +
+                  `Event ${updated.htmlLink} made busy ` +
                   `(from email subject:\"${message.getSubject()}\")`,
               });
             }

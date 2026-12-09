@@ -5,6 +5,8 @@ import { addNotification } from '../../src/notifications/service';
 import { NOTIFIABLE_KIND } from '../../src/types/rules';
 import type { Notifiable } from '../../src/types';
 import { createMockCapabilities } from '../helpers/mock-capabilities';
+import { createMockEvent } from '../helpers/factories';
+import { StringToRulesSchema } from '../../src/rules/schema';
 
 // Mock dependencies (except calendar IO, which is now via caps)
 vi.mock('../../src/rules/storage');
@@ -135,5 +137,33 @@ describe('checkAndFixCalendar notification integration', () => {
     expect(addNotification).toHaveBeenCalledTimes(2);
     expect(addNotification).toHaveBeenNthCalledWith(1, mockNotifiables[0]);
     expect(addNotification).toHaveBeenNthCalledWith(2, mockNotifiables[1]);
+  });
+
+  it('reports an event whose rules fail as an error notification, and carries on', () => {
+    const { rules } = StringToRulesSchema.parse(
+      JSON.stringify([
+        { name: 'free', calendarId: '.*', matcher: { summaryRegex: '.*' }, actions: ['makeFree'] },
+      ])
+    );
+    vi.mocked(getRulesFromProperties).mockReturnValue({
+      ok: true,
+      value: { rules, notifiables: [] },
+    });
+    caps.calendar.upcoming = vi.fn(() => [
+      createMockEvent({ id: 'bad' }),
+      createMockEvent({ id: 'good' }),
+    ]);
+    caps.calendar.patch = vi.fn((event) => {
+      if (event.id === 'bad') throw new Error('denied');
+      return event;
+    });
+
+    checkAndFixCalendar(mockCalendarId, caps);
+
+    expect(caps.calendar.patch).toHaveBeenCalledTimes(2);
+    expect(addNotification).toHaveBeenCalledTimes(1);
+    const notification = vi.mocked(addNotification).mock.calls[0][0];
+    expect(notification.kind).toBe(NOTIFIABLE_KIND.runtimeError);
+    expect(notification.message).toContain('denied');
   });
 });
