@@ -1,8 +1,8 @@
 import type { Capabilities } from '../capabilities';
-import { addNotification } from '../notifications/service';
+import { reportError } from '../notifications/service';
 import type { EventWithCalendarId } from '../types';
-import { NOTIFIABLE_KIND } from '../types/rules';
 import type { Action, Job, UrlAction } from './Action';
+import { escapeHtml } from './links';
 import { findUrlAction, URL_ACTIONS } from './registry';
 
 /**
@@ -40,13 +40,11 @@ export function applyActions(
 }
 
 function reportJobFailure(job: Job, event: EventWithCalendarId, error: unknown): void {
-  const reason = error instanceof Error ? error.message : String(error);
-  addNotification({
-    kind: NOTIFIABLE_KIND.runtimeError,
-    id: `job-failed-${job.label}-${event.calendarId}-${event.id}`,
-    message: `<p><strong>${job.label}</strong> failed for event ${event.id}: ${reason}</p>`,
-    timestamp: new Date(),
-  });
+  reportError(
+    `job-failed-${job.label}-${event.calendarId}-${event.id}`,
+    `<strong>${escapeHtml(job.label)}</strong> for event ${escapeHtml(event.id)}`,
+    error
+  );
 }
 
 export const URL_ACTION_OUTCOME = {
@@ -62,7 +60,7 @@ export type UrlActionOutcome =
 
 /**
  * Apply the URL action named `actionKind` to one event, as an email link or add-on button asks.
- * An unknown action or a failed patch comes back as `failed`.
+ * An unknown action or a failed patch comes back as `failed`, and is reported (P2).
  */
 export function applyUrlAction(
   actionKind: string,
@@ -87,6 +85,11 @@ export function applyUrlAction(
       action,
     };
   } catch (error: unknown) {
+    reportError(
+      `url-action-${actionKind}-${calendarId}-${eventId}`,
+      `Applying <strong>${escapeHtml(actionKind)}</strong> to event ${escapeHtml(eventId)}`,
+      error
+    );
     return { kind: URL_ACTION_OUTCOME.failed, event, error };
   }
 }

@@ -1,6 +1,6 @@
 import { escapeHtml } from '../actions/links';
 import type { Capabilities } from '../capabilities';
-import { addNotification } from '../notifications/service';
+import { addNotification, reportError } from '../notifications/service';
 import { getRulesFromProperties } from '../rules/storage';
 import type { EventWithCalendarId } from '../types';
 import { NOTIFIABLE_KIND } from '../types/rules';
@@ -13,7 +13,7 @@ export function checkAndFixCalendar(calendarId: string, caps: Capabilities): Eve
   console.log(`checkAndFixCalendar: processing calendar ${calendarId}`);
   const rulesResult = getRulesFromProperties();
   if (!rulesResult.ok) {
-    console.error('Failed to parse rules:', (rulesResult as { ok: false; error: Error }).error);
+    reportError('rules-unreadable', 'Reading the calendar rules', rulesResult.error);
     return [];
   }
 

@@ -3,7 +3,8 @@ import { GmailTags } from '../config/constants';
 import { applyActions } from '../actions/apply';
 import { makeBusy } from '../actions/make-busy';
 import { makeFree } from '../actions/make-free';
-import { eventRefsIn } from '../actions/links';
+import { escapeHtml, eventRefsIn } from '../actions/links';
+import { reportError } from '../notifications/service';
 
 /**
  * Check email account for flagged events.
@@ -20,31 +21,29 @@ export function checkEmailAccount(caps: Capabilities): void {
       return false;
     }
     const tagDone = tag === GmailTags.MakeFree ? GmailTags.MadeFree : GmailTags.MadeBusy;
+    const action = tag === GmailTags.MakeFree ? makeFree : makeBusy;
     const labelDone = GmailApp.getUserLabelByName(tagDone) || GmailApp.createLabel(tagDone);
     // for all threads
     threads.map((thread) => {
       thread.getMessages().map((message) => {
         eventRefsIn(message.getBody()).forEach(({ calendarId, eventId }) => {
-          const event = caps.calendar.get(calendarId, eventId);
-          // make free or busy and replace with TAG_MADE_FREE|BUSY label
-          if (event) {
-            if (tag === GmailTags.MakeFree) {
-              console.log(`email: processing TAG_MAKE_FREE for event ${eventId}`);
-              const updated = applyActions([makeFree.action], event, caps);
-              console.info({
-                'From checkEmailAccount:':
-                  `Event ${updated.htmlLink} made free ` +
-                  `(from email subject:\"${message.getSubject()}\")`,
-              });
-            } else {
-              console.log(`email: processing TAG_MAKE_BUSY for event ${eventId}`);
-              const updated = applyActions([makeBusy.action], event, caps);
-              console.info({
-                'From checkEmailAccount:':
-                  `Event ${updated.htmlLink} made busy ` +
-                  `(from email subject:\"${message.getSubject()}\")`,
-              });
-            }
+          // A failure is reported, not thrown, so the thread's label still moves on below.
+          try {
+            const event = caps.calendar.get(calendarId, eventId);
+            if (!event) return;
+            console.log(`email: processing ${tag} for event ${eventId}`);
+            const updated = applyActions([action.action], event, caps);
+            console.info({
+              'From checkEmailAccount:':
+                `${action.kind} applied to event ${updated.htmlLink} ` +
+                `(from email subject:\"${message.getSubject()}\")`,
+            });
+          } catch (error: unknown) {
+            reportError(
+              `email-${tag}-${calendarId}-${eventId}`,
+              `Applying the <strong>${tag}</strong> label to event ${escapeHtml(eventId)}`,
+              error
+            );
           }
         });
       });

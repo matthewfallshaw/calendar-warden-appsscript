@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { checkAndFixCalendar } from '../../src/calendar/processor';
 import { getRulesFromProperties } from '../../src/rules/storage';
-import { addNotification } from '../../src/notifications/service';
+import { addNotification, reportError } from '../../src/notifications/service';
 import { NOTIFIABLE_KIND } from '../../src/types/rules';
 import type { Notifiable } from '../../src/types';
 import { createMockCapabilities } from '../helpers/mock-capabilities';
@@ -137,6 +137,16 @@ describe('checkAndFixCalendar notification integration', () => {
     expect(addNotification).toHaveBeenCalledTimes(2);
     expect(addNotification).toHaveBeenNthCalledWith(1, mockNotifiables[0]);
     expect(addNotification).toHaveBeenNthCalledWith(2, mockNotifiables[1]);
+  });
+
+  it('reports rules it cannot read (P2), and processes nothing', () => {
+    const error = new Error('unreadable');
+    vi.mocked(getRulesFromProperties).mockReturnValue({ ok: false, error });
+
+    expect(checkAndFixCalendar(mockCalendarId, caps)).toEqual([]);
+
+    expect(reportError).toHaveBeenCalledWith('rules-unreadable', expect.any(String), error);
+    expect(caps.calendar.upcoming).not.toHaveBeenCalled();
   });
 
   it('reports an event whose rules fail as an error notification, and carries on', () => {

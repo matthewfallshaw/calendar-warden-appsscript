@@ -60,6 +60,7 @@ describe('notification service', () => {
     return {
       addNotification: service.addNotification,
       processBatchedNotifications: service.processBatchedNotifications,
+      reportError: service.reportError,
       sendEmail: vi.mocked(sender.sendEmail),
     };
   }
@@ -275,6 +276,19 @@ describe('notification service', () => {
       expect(sendEmail).toHaveBeenCalledOnce();
       const body = sendEmail.mock.calls[0][0];
       expect(body).toContain('fresh notification');
+    });
+  });
+
+  describe('reportError', () => {
+    it('sends an error naming what failed, with the error message escaped', async () => {
+      const { reportError, processBatchedNotifications, sendEmail } = await loadService();
+
+      reportError('run-failed-checkEmail', '<strong>checkEmail</strong>', new Error('bad <tag>'));
+      processBatchedNotifications();
+
+      const body = sendEmail.mock.calls[0][0];
+      expect(body).toContain('<h3>Errors</h3>');
+      expect(body).toContain('<strong>checkEmail</strong> failed: bad &lt;tag&gt;');
     });
   });
 

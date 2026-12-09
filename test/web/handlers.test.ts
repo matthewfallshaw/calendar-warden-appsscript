@@ -10,6 +10,11 @@ import type { Request, EventWithCalendarId, Report } from '../../src/types';
 import { createMockCapabilities } from '../helpers/mock-capabilities';
 
 // HtmlService is not available under test
+vi.mock('../../src/notifications/service', () => ({
+  addNotification: vi.fn(),
+  reportError: vi.fn(),
+}));
+import { reportError } from '../../src/notifications/service';
 vi.mock('../../src/web/templates', () => ({
   standardTemplate: vi.fn(),
   responseStandard: vi.fn(),
@@ -142,6 +147,11 @@ describe('web handlers', () => {
 
       expect(rendered().status).toBe('error');
       expect(rendered().message).toContain('Calendar said no');
+      expect(reportError).toHaveBeenCalledWith(
+        `url-action-makeFree-${mockRequest.parameter.calendarId}-${mockRequest.parameter.eventId}`,
+        expect.any(String),
+        new Error('Calendar said no')
+      );
     });
   });
 

@@ -3,7 +3,7 @@ import { createCapabilities } from './capabilities';
 import { checkAndFixCalendar } from './calendar/processor';
 import { checkEmailAccount } from './email/processor';
 import { clearOldNagTimestamps } from './notifications/cleanup';
-import { processBatchedNotifications } from './notifications/service';
+import { processBatchedNotifications, reportError } from './notifications/service';
 import { getProperty } from './config/properties';
 import { doGet as doGetHandler } from './web/handlers';
 import { eventRefsIn } from './actions/links';
@@ -21,7 +21,7 @@ const SCRIPT_LOCK_WAIT_MS = 30_000;
  * checkCalendars
  */
 export function checkCalendars(): void {
-  sendingNotifications(() => {
+  sendingNotifications('checkCalendars', () => {
     holdingScriptLock(() =>
       checkAndFixCalendar(getProperty('defaultCalendar'), createCapabilities())
     );
@@ -35,6 +35,7 @@ export function checkCalendarFromChangeEvent(
   data: GoogleAppsScript.Events.CalendarEventUpdated
 ): EventWithCalendarId[] {
   return sendingNotifications(
+    'checkCalendarFromChangeEvent',
     () => holdingScriptLock(() => checkAndFixCalendar(data.calendarId, createCapabilities())) ?? []
   );
 }
@@ -43,14 +44,14 @@ export function checkCalendarFromChangeEvent(
  * checkEmail
  */
 export function checkEmail(): void {
-  sendingNotifications(() => checkEmailAccount(createCapabilities()));
+  sendingNotifications('checkEmail', () => checkEmailAccount(createCapabilities()));
 }
 
 /**
  * Web App server. Handle GET requests (from links in generated emails).
  */
 export function doGet(request: GoogleAppsScript.Events.DoGet): GoogleAppsScript.HTML.HtmlOutput {
-  return sendingNotifications(() =>
+  return sendingNotifications('doGet', () =>
     doGetHandler(request as unknown as Request, createCapabilities())
   );
 }
@@ -72,10 +73,16 @@ function holdingScriptLock<T>(run: () => T): T | undefined {
   }
 }
 
-/** Run, then send the notifications it queued, even if it failed (P2). */
-function sendingNotifications<T>(run: () => T): T {
+/**
+ * Run, then send the notifications it queued. If it throws, report that too (P2) before
+ * rethrowing, so the execution still shows as failed.
+ */
+function sendingNotifications<T>(entryPoint: string, run: () => T): T {
   try {
     return run();
+  } catch (error: unknown) {
+    reportError(`run-failed-${entryPoint}`, `<strong>${entryPoint}</strong>`, error);
+    throw error;
   } finally {
     processBatchedNotifications();
   }
@@ -88,7 +95,7 @@ function sendingNotifications<T>(run: () => T): T {
 export function onGmailMessage(
   e: GoogleAppsScript.Addons.EventObject
 ): GoogleAppsScript.Card_Service.Card[] {
-  return sendingNotifications(() => {
+  return sendingNotifications('onGmailMessage', () => {
     try {
       if (!e.gmail) {
         return [nothingCard()];
@@ -109,7 +116,7 @@ export function onGmailMessage(
 export function onCardButton(
   e: GoogleAppsScript.Addons.EventObject
 ): GoogleAppsScript.Card_Service.ActionResponse {
-  return sendingNotifications(() => {
+  return sendingNotifications('onCardButton', () => {
     try {
       const { rows, toast } = pressButton(e.commonEventObject.parameters, createCapabilities());
       return redraw(rows, toast);

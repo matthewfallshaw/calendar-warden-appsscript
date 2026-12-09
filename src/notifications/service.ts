@@ -1,3 +1,4 @@
+import { escapeHtml } from '../actions/links';
 import { sendEmail } from '../email/sender';
 import { NOTIFIABLE_KIND } from '../types/rules';
 import type { Notifiable } from '../types';
@@ -11,6 +12,20 @@ let pendingNotifications: Notifiable[] = [];
  */
 export function addNotification(notification: Notifiable): void {
   pendingNotifications.push(notification);
+}
+
+/**
+ * Queue an error notification (P2). `what` is HTML naming what failed; the error's message is
+ * escaped. Give failures of the same thing the same `id`, so the nag interval dedupes them.
+ */
+export function reportError(id: string, what: string, error: unknown): void {
+  const reason = error instanceof Error ? error.message : String(error);
+  addNotification({
+    kind: NOTIFIABLE_KIND.runtimeError,
+    id,
+    message: `<p>${what} failed: ${escapeHtml(reason)}</p>`,
+    timestamp: new Date(),
+  });
 }
 
 /**
