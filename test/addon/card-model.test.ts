@@ -20,11 +20,39 @@ describe('eventRows', () => {
         start: 'Thu 10 Dec 09:05',
         state: 'Busy',
         buttons: [
-          { text: 'Make Free', actionKind: 'makeFree' },
-          { text: 'Make Busy', actionKind: 'makeBusy' },
+          { text: 'Make Free', actionKind: 'makeFree', done: false },
+          { text: 'Make Busy', actionKind: 'makeBusy', done: false },
         ],
       },
     ]);
+  });
+
+  describe('shows a button as done when its action would change nothing', () => {
+    const buttonsFor = (overrides: Parameters<typeof createMockEvent>[0]) => {
+      const row = eventRows([{ ref, event: createMockEvent(overrides) }])[0];
+      return row.found ? row.buttons : [];
+    };
+
+    it('a Free event: Make Free done', () => {
+      expect(buttonsFor({ transparency: 'transparent', description: 'Dinner' })).toEqual([
+        { text: '✓ Made Free', actionKind: 'makeFree', done: true },
+        { text: 'Make Busy', actionKind: 'makeBusy', done: false },
+      ]);
+    });
+
+    it('a Busy event marked [busy]: Make Busy done', () => {
+      expect(buttonsFor({ transparency: 'opaque', description: 'Dinner\n[busy]' })).toEqual([
+        { text: 'Make Free', actionKind: 'makeFree', done: false },
+        { text: '✓ Made Busy', actionKind: 'makeBusy', done: true },
+      ]);
+    });
+
+    it('a Busy event not marked [busy]: both live', () => {
+      expect(buttonsFor({ transparency: 'opaque', description: 'Dinner' })).toEqual([
+        { text: 'Make Free', actionKind: 'makeFree', done: false },
+        { text: 'Make Busy', actionKind: 'makeBusy', done: false },
+      ]);
+    });
   });
 
   it('calls an event with no transparency Busy (Google omits the default)', () => {

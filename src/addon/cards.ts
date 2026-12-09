@@ -34,7 +34,10 @@ export function errorCard(message: string): GoogleAppsScript.Card_Service.Card {
   return card(textSection(message));
 }
 
-/** One section per event: when, what, Free/Busy, and a button for each card action. */
+/**
+ * One section per event: when, what, Free/Busy, and a button for each card action, disabled when
+ * done (a click would change nothing anyway).
+ */
 export function eventsCard(rows: EventRow[]): GoogleAppsScript.Card_Service.Card {
   const refs = rows.map((row) => row.ref);
   const sections = rows.map((row) => {
@@ -52,6 +55,7 @@ export function eventsCard(rows: EventRow[]): GoogleAppsScript.Card_Service.Card
       buttons.addButton(
         CardService.newTextButton()
           .setText(button.text)
+          .setDisabled(button.done)
           .setOnClickAction(
             CardService.newAction()
               .setFunctionName(BUTTON_CALLBACK)
