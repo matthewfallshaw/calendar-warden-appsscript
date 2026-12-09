@@ -13,9 +13,12 @@ export type EventRow =
       summary: string;
       start: string;
       state: string;
-      buttons: { text: string; actionKind: string }[];
+      buttons: CardButton[];
     }
   | { found: false; ref: EventRef };
+
+/** `done`: the action would change nothing, because the event is already in that state. */
+type CardButton = { text: string; actionKind: string; done: boolean };
 
 type EventLookup = { ref: EventRef; event: EventWithCalendarId | null };
 
@@ -34,9 +37,20 @@ export function plainText(html: string): string {
   return html.replace(/<[^>]*>/g, '');
 }
 
-function buttonText(action: UrlAction): string {
-  const text = plainText(action.linkText);
+const DONE_MARK = '✓';
+
+function capitalized(html: string): string {
+  const text = plainText(html);
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function cardButton(action: UrlAction, event: EventWithCalendarId): CardButton {
+  const done = !action.action(event).dirty;
+  return {
+    text: done ? `${DONE_MARK} ${capitalized(action.doneMessage)}` : capitalized(action.linkText),
+    actionKind: action.kind,
+    done,
+  };
 }
 
 export function summaryOf(event: EventWithCalendarId): string {
@@ -67,10 +81,7 @@ export function eventRows(lookups: EventLookup[]): EventRow[] {
       summary: summaryOf(event),
       start: formatStart(event),
       state: STATE_LABEL[transparencyOf(event)],
-      buttons: CARD_ACTIONS.map((action) => ({
-        text: buttonText(action),
-        actionKind: action.kind,
-      })),
+      buttons: CARD_ACTIONS.map((action) => cardButton(action, event)),
     };
   });
 }
