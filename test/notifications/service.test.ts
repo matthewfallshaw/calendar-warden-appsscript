@@ -278,6 +278,21 @@ describe('notification service', () => {
     });
   });
 
+  describe('failed send', () => {
+    it('surfaces the failure and records no nag, so the next run tries again', async () => {
+      const props = installMockProperties();
+      const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
+      sendEmail.mockImplementationOnce(() => {
+        throw new Error('send failed');
+      });
+
+      addNotification(createNotifiable());
+
+      expect(() => processBatchedNotifications()).toThrow('send failed');
+      expect(props.setProperty).not.toHaveBeenCalled();
+    });
+  });
+
   describe('nag timestamps and cleanup', () => {
     afterEach(() => vi.useRealTimers());
 

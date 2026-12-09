@@ -32,16 +32,13 @@ export function processBatchedNotifications(): void {
     return;
   }
 
-  // Send ALL pending notifications
-  sendBatchedEmail(pendingNotifications);
-
-  // Update nag timestamps for ALL
-  updateNagTimestamps(pendingNotifications);
-
-  const count = pendingNotifications.length;
+  // Send ALL pending notifications; nag only once they are sent, so a failure retries next run.
+  const notifications = pendingNotifications;
   pendingNotifications = [];
+  sendBatchedEmail(notifications);
+  updateNagTimestamps(notifications);
 
-  console.log(`Sent ${count} notifications in batch`);
+  console.log(`Sent ${notifications.length} notifications in batch`);
 }
 
 /** Script Property holding when we last nagged about this; clearOldNagTimestamps prunes them. */
@@ -105,13 +102,12 @@ function sendBatchedEmail(notifications: Notifiable[]): void {
     emailBody += '\n';
   });
 
-  // Send email
-  try {
-    const subject =
-      notifications.length === 1
-        ? 'CalendarWarden Notification'
-        : `CalendarWarden: ${notifications.length} notifications`;
+  const subject =
+    notifications.length === 1
+      ? 'CalendarWarden Notification'
+      : `CalendarWarden: ${notifications.length} notifications`;
 
+  try {
     sendEmail(emailBody, {
       'Content-Type': 'text/html; charset=UTF-8',
       Subject: subject,
@@ -119,6 +115,7 @@ function sendBatchedEmail(notifications: Notifiable[]): void {
     });
   } catch (error) {
     console.error('Failed to send batched notifications:', error);
+    throw error;
   }
 }
 
