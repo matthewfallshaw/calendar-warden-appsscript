@@ -144,3 +144,46 @@ describe('applyRules', () => {
     });
   });
 });
+
+describe('applyRules when something keeps reverting an event', () => {
+  const HOUR = 60 * 60 * 1000;
+  const makeFreeRule = (): Rule[] =>
+    rules([
+      { name: 'Free', calendarId: '.*', matcher: { summaryRegex: '.' }, actions: ['makeFree'] },
+    ]);
+  const loggedAgo = (hoursAgo: number[]) =>
+    createMockEvent({
+      transparency: 'opaque',
+      extendedProperties: {
+        private: {
+          'calendarWarden.log': JSON.stringify(
+            hoursAgo.map((h) => `${new Date(Date.now() - h * HOUR).toISOString()}: made free`)
+          ),
+        },
+      },
+    });
+
+  let caps: ReturnType<typeof createMockCapabilities>;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    caps = createMockCapabilities();
+  });
+
+  it('does not apply an action logged 3 times in the last 24h; reports the event instead', () => {
+    const event = loggedAgo([20, 10, 1]);
+
+    const result = applyRules(event, makeFreeRule(), caps);
+
+    expect(caps.calendar.patch).not.toHaveBeenCalled();
+    expect(result).toBe(event);
+    expect(addNotification).toHaveBeenCalledOnce();
+    expect(vi.mocked(addNotification).mock.calls[0][0].message).toMatch(/keeps reverting/);
+  });
+
+  it('still applies it when fewer than 3 of those were in the last 24h', () => {
+    applyRules(loggedAgo([30, 10, 1]), makeFreeRule(), caps);
+
+    expect(caps.calendar.patch).toHaveBeenCalledOnce();
+    expect(addNotification).not.toHaveBeenCalled();
+  });
+});

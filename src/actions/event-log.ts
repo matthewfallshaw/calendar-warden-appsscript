@@ -35,6 +35,32 @@ export function addEventLog(event: EventWithCalendarId, logEntry: string): Event
   };
 }
 
+/** How often an action may be logged on one event within REPEAT_WINDOW_MS before it is refused. */
+export const REPEAT_LIMIT = 3;
+const REPEAT_WINDOW_MS = 24 * 60 * 60 * 1000;
+const ENTRY_PATTERN = /^(\S+): ([\s\S]*)$/;
+
+/**
+ * The entry `after` adds to `before`'s log, if `before` already logged it REPEAT_LIMIT times
+ * within REPEAT_WINDOW_MS of `now`: a sign something keeps reverting the event.
+ */
+export function repeatedLogEntry(
+  before: EventWithCalendarId,
+  after: EventWithCalendarId,
+  now: Date
+): string | null {
+  const earlier = readEventLog(before);
+  const added = readEventLog(after).filter((entry) => !earlier.includes(entry));
+  const message = added.length ? ENTRY_PATTERN.exec(added[added.length - 1])?.[2] : undefined;
+  if (message === undefined) return null;
+
+  const recent = earlier.filter((entry) => {
+    const [, timestamp, logged] = ENTRY_PATTERN.exec(entry) ?? [];
+    return logged === message && now.getTime() - Date.parse(timestamp) < REPEAT_WINDOW_MS;
+  });
+  return recent.length >= REPEAT_LIMIT ? message : null;
+}
+
 /** The event's canonical log; empty if absent or unreadable. */
 function readEventLog(event: EventWithCalendarId): string[] {
   const json = event.extendedProperties?.private?.[CALENDAR_WARDEN_LOG_PROPERTY];
