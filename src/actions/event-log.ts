@@ -14,24 +14,31 @@ const LOG_BLOCK_PATTERN =
 export function addEventLog(event: EventWithCalendarId, logEntry: string): EventWithCalendarId {
   const timestamp = new Date().toISOString();
   const logLine = `- ${timestamp}: ${logEntry}`;
+  const log = [...readEventLog(event), `${timestamp}: ${logEntry}`];
 
-  // Add to Extended Properties for canonical logging using structured JSON
-  const updatedEvent = { ...event };
-  if (!updatedEvent.extendedProperties) {
-    updatedEvent.extendedProperties = { private: {} };
+  return {
+    ...event,
+    extendedProperties: {
+      ...event.extendedProperties,
+      private: {
+        ...event.extendedProperties?.private,
+        [CALENDAR_WARDEN_LOG_PROPERTY]: JSON.stringify(log),
+      },
+    },
+    description: updateDescriptionLogBlock(event.description || '', logLine),
+  };
+}
+
+/** The event's canonical log; empty if absent or unreadable. */
+function readEventLog(event: EventWithCalendarId): string[] {
+  const json = event.extendedProperties?.private?.[CALENDAR_WARDEN_LOG_PROPERTY];
+  if (!json) return [];
+  try {
+    const parsed: unknown = JSON.parse(json);
+    return Array.isArray(parsed) ? parsed.filter((entry) => typeof entry === 'string') : [];
+  } catch {
+    return [];
   }
-
-  // Use JSON structure for machine-readable logging
-  const existingLogJson = updatedEvent.extendedProperties.private?.[CALENDAR_WARDEN_LOG_PROPERTY];
-  const existingLog: string[] = existingLogJson ? JSON.parse(existingLogJson) : [];
-  const updatedLog = [...existingLog, `${timestamp}: ${logEntry}`];
-  updatedEvent.extendedProperties.private![CALENDAR_WARDEN_LOG_PROPERTY] =
-    JSON.stringify(updatedLog);
-
-  // Also add to description log block for user visibility
-  updatedEvent.description = updateDescriptionLogBlock(updatedEvent.description || '', logLine);
-
-  return updatedEvent;
 }
 
 /**

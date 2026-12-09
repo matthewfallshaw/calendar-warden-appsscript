@@ -28,3 +28,29 @@ describe('addEventLog', () => {
     expect(log).toHaveLength(2);
   });
 });
+
+describe('addEventLog extendedProperties', () => {
+  it('keeps other properties and leaves the caller’s event untouched', () => {
+    const event = createMockEvent({
+      extendedProperties: Object.freeze({ shared: Object.freeze({ x: '1' }) }),
+    });
+
+    const logged = addEventLog(Object.freeze(event), 'made free');
+
+    expect(logged.extendedProperties?.shared).toEqual({ x: '1' });
+    expect(JSON.parse(logged.extendedProperties!.private!['calendarWarden.log'])).toHaveLength(1);
+    expect(event.extendedProperties).toEqual({ shared: { x: '1' } });
+  });
+
+  it('starts a fresh log when the stored one is not a JSON array', () => {
+    const event = createMockEvent({
+      extendedProperties: { private: { 'calendarWarden.log': '["truncated' } },
+    });
+
+    const log = JSON.parse(
+      addEventLog(event, 'a').extendedProperties!.private!['calendarWarden.log']
+    );
+
+    expect(log).toHaveLength(1);
+  });
+});
