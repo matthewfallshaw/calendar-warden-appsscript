@@ -1,7 +1,7 @@
 import { babel } from "@rollup/plugin-babel";
 import commonjs from "@rollup/plugin-commonjs";
 import { nodeResolve } from "@rollup/plugin-node-resolve";
-import copy from "rollup-plugin-copy";
+import { readFileSync, readdirSync } from "node:fs";
 
 const extensions = [".ts", ".js"];
 
@@ -17,6 +17,17 @@ const preventTreeShakingPlugin = () => {
     },
   };
 };
+
+// Apps Script also needs the manifest and the HTML templates beside the bundle.
+const copyStaticFilesPlugin = () => ({
+  name: "copy-static-files",
+  generateBundle() {
+    const files = ["appsscript.json", ...readdirSync(".").filter((f) => f.endsWith(".html"))];
+    for (const fileName of files) {
+      this.emitFile({ type: "asset", fileName, source: readFileSync(fileName) });
+    }
+  },
+});
 
 // Third-party code's warnings are not ours to fix; our own still surface.
 const onwarn = (warning, warn) => {
@@ -50,11 +61,6 @@ export default {
         "@babel/preset-typescript",
       ],
     }),
-    copy({
-      targets: [
-        { src: "appsscript.json", dest: "build" },
-        { src: "*.html", dest: "build" },
-      ],
-    }),
+    copyStaticFilesPlugin(),
   ],
 };
