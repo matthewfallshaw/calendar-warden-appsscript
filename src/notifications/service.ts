@@ -2,8 +2,7 @@ import { sendEmail } from '../email/sender';
 import { getCalendarWardenSignature } from '../actions/utils';
 import { NOTIFIABLE_KIND } from '../types/rules';
 import type { Notifiable } from '../types';
-
-const NAG_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
+import { NAG_INTERVAL_MS, NAG_PROPERTY_PREFIX } from '../config/constants';
 
 // In-memory collection of notifications for batching
 let pendingNotifications: Notifiable[] = [];
@@ -46,12 +45,17 @@ export function processBatchedNotifications(): void {
   console.log(`Sent ${count} notifications in batch`);
 }
 
+/** Script Property holding when we last nagged about this; clearOldNagTimestamps prunes them. */
+function nagKey(notification: Notifiable): string {
+  return `${NAG_PROPERTY_PREFIX}${notification.id}`;
+}
+
 /**
  * Check if a notification should be sent (not recently nagged)
  */
 function shouldSendNotification(notification: Notifiable): boolean {
   const scriptProperties = PropertiesService.getScriptProperties();
-  const lastNagTime = scriptProperties.getProperty(`nag-${notification.id}`);
+  const lastNagTime = scriptProperties.getProperty(nagKey(notification));
 
   if (!lastNagTime) {
     return true; // First time - send notification
@@ -129,6 +133,6 @@ function updateNagTimestamps(notifications: Notifiable[]): void {
   const now = Date.now().toString();
 
   notifications.forEach((notification) => {
-    scriptProperties.setProperty(`nag-${notification.id}`, now);
+    scriptProperties.setProperty(nagKey(notification), now);
   });
 }

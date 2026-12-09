@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NOTIFIABLE_KIND } from '../../src/types/rules';
 import type { Notifiable } from '../../src/types';
+import { NAG_PROPERTY_PREFIX } from '../../src/config/constants';
 
 // Mock IO boundaries
 vi.mock('../../src/email/sender', () => ({
@@ -108,7 +109,7 @@ describe('notification service', () => {
       const notif = createNotifiable({ id: 'recent-one' });
 
       // Mark as recently nagged (just now)
-      installMockProperties({ 'nag-recent-one': Date.now().toString() });
+      installMockProperties({ [`${NAG_PROPERTY_PREFIX}recent-one`]: Date.now().toString() });
 
       addNotification(notif);
       processBatchedNotifications();
@@ -122,7 +123,7 @@ describe('notification service', () => {
 
       // Mark as nagged >24h ago
       const over24hAgo = Date.now() - 25 * 60 * 60 * 1000;
-      installMockProperties({ 'nag-old-one': over24hAgo.toString() });
+      installMockProperties({ [`${NAG_PROPERTY_PREFIX}old-one`]: over24hAgo.toString() });
 
       addNotification(notif);
       processBatchedNotifications();
@@ -139,7 +140,7 @@ describe('notification service', () => {
       const brandNew = createNotifiable({ id: 'new', message: 'new issue' });
 
       // 'recent' was nagged just now, 'new' has never been nagged
-      installMockProperties({ 'nag-recent': Date.now().toString() });
+      installMockProperties({ [`${NAG_PROPERTY_PREFIX}recent`]: Date.now().toString() });
 
       addNotification(recentlyNagged);
       addNotification(brandNew);
@@ -158,15 +159,23 @@ describe('notification service', () => {
       const recentlyNagged = createNotifiable({ id: 'recent', message: 'recent issue' });
       const brandNew = createNotifiable({ id: 'new', message: 'new issue' });
 
-      const props = installMockProperties({ 'nag-recent': Date.now().toString() });
+      const props = installMockProperties({
+        [`${NAG_PROPERTY_PREFIX}recent`]: Date.now().toString(),
+      });
 
       addNotification(recentlyNagged);
       addNotification(brandNew);
       processBatchedNotifications();
 
       // Both should have their timestamps updated
-      expect(props.setProperty).toHaveBeenCalledWith('nag-recent', expect.any(String));
-      expect(props.setProperty).toHaveBeenCalledWith('nag-new', expect.any(String));
+      expect(props.setProperty).toHaveBeenCalledWith(
+        `${NAG_PROPERTY_PREFIX}recent`,
+        expect.any(String)
+      );
+      expect(props.setProperty).toHaveBeenCalledWith(
+        `${NAG_PROPERTY_PREFIX}new`,
+        expect.any(String)
+      );
     });
   });
 
@@ -265,7 +274,7 @@ describe('notification service', () => {
       const { addNotification, processBatchedNotifications, sendEmail } = await loadService();
 
       const notif = createNotifiable({ id: 'suppressed' });
-      installMockProperties({ 'nag-suppressed': Date.now().toString() });
+      installMockProperties({ [`${NAG_PROPERTY_PREFIX}suppressed`]: Date.now().toString() });
 
       addNotification(notif);
       processBatchedNotifications();
@@ -280,6 +289,26 @@ describe('notification service', () => {
       expect(sendEmail).toHaveBeenCalledOnce();
       const body = sendEmail.mock.calls[0][0];
       expect(body).toContain('fresh notification');
+    });
+  });
+
+  describe('nag timestamps and cleanup', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('clearOldNagTimestamps removes the timestamps sending wrote, once they are stale', async () => {
+      const props = installMockProperties();
+      const { addNotification, processBatchedNotifications } = await loadService();
+      const { clearOldNagTimestamps } = await import('../../src/notifications/cleanup');
+      vi.useFakeTimers({ now: new Date('2026-12-01T00:00:00Z') });
+
+      addNotification(createNotifiable({ id: 'event-cal-evt' }));
+      processBatchedNotifications();
+      expect(Object.keys(props.getProperties())).toHaveLength(1);
+
+      vi.setSystemTime(new Date('2026-12-03T01:00:00Z'));
+      clearOldNagTimestamps();
+
+      expect(props.getProperties()).toEqual({});
     });
   });
 });
