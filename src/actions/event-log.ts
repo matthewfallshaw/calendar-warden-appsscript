@@ -1,11 +1,10 @@
-import { getProperty } from '../config/properties';
+import { scriptProjectUrl } from '../email/signature';
 import type { EventWithCalendarId } from '../types';
 
 // Constants for event logging
 const CALENDAR_WARDEN_LOG_PROPERTY = 'calendarWarden.log';
-// The block spans lines; group 1 is its entries (the script link line follows them).
-const LOG_BLOCK_PATTERN =
-  /\[\[ Calendar Warden actions:\n([\s\S]*?)\n\n {2}<link to GAS script:[^\n]*\n\]\]/;
+// The description block, in any form: lines may be newlines or the Calendar UI's `<br>`.
+const LOG_BLOCK_PATTERN = /\[\[ Calendar Warden actions:[\s\S]*?\]\]/;
 
 /**
  * Add log entry to event's Extended Properties (canonical) and description log block
@@ -13,7 +12,6 @@ const LOG_BLOCK_PATTERN =
  */
 export function addEventLog(event: EventWithCalendarId, logEntry: string): EventWithCalendarId {
   const timestamp = new Date().toISOString();
-  const logLine = `- ${timestamp}: ${logEntry}`;
   const log = [...readEventLog(event), `${timestamp}: ${logEntry}`];
 
   return {
@@ -25,7 +23,7 @@ export function addEventLog(event: EventWithCalendarId, logEntry: string): Event
         [CALENDAR_WARDEN_LOG_PROPERTY]: JSON.stringify(log),
       },
     },
-    description: updateDescriptionLogBlock(event.description || '', logLine),
+    description: withLogBlock(event.description || '', log),
   };
 }
 
@@ -42,16 +40,21 @@ function readEventLog(event: EventWithCalendarId): string[] {
 }
 
 /**
- * Update or create log block in event description
+ * The description with its log block showing `log`. Plain text only: Calendar may strip
+ * anything that looks like an HTML tag.
  */
-function updateDescriptionLogBlock(description: string, logLine: string): string {
-  const link = `<link to GAS script: ${getProperty('selfLink')}>`;
-  const block = (entries: string) => `[[ Calendar Warden actions:\n${entries}\n\n  ${link}\n]]`;
+function withLogBlock(description: string, log: string[]): string {
+  const lines = log.map((entry) => `  - ${entry}`);
+  const block = [
+    '[[ Calendar Warden actions:',
+    ...lines,
+    '',
+    `  Calendar Warden: ${scriptProjectUrl()}`,
+    ']]',
+  ].join('\n');
 
   if (LOG_BLOCK_PATTERN.test(description)) {
-    return description.replace(LOG_BLOCK_PATTERN, (_match, entries) =>
-      block(`${entries}\n  ${logLine}`)
-    );
+    return description.replace(LOG_BLOCK_PATTERN, () => block);
   }
-  return `${description}\n\n${block(`  ${logLine}`)}`;
+  return `${description}\n\n${block}`;
 }

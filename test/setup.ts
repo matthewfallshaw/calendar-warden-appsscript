@@ -62,3 +62,7 @@ global.Session = {
       getEmail: vi.fn().mockReturnValue('test@example.com'),
     }) as GoogleAppsScript.Base.User,
 } as GoogleAppsScript.Base.Session;
+
+global.ScriptApp = {
+  getScriptId: () => 'SCRIPT_ID',
+} as unknown as GoogleAppsScript.Script.ScriptApp;

@@ -1,7 +1,7 @@
 const SOURCE_REPOSITORY_URL = 'https://github.com/matthewfallshaw/calendar-warden-appsscript';
 
 /** The Apps Script project this code is running in. */
-function scriptProjectUrl(): string {
+export function scriptProjectUrl(): string {
   return `https://script.google.com/d/${ScriptApp.getScriptId()}/edit`;
 }
 

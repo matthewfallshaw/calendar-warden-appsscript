@@ -3,6 +3,7 @@ import { addEventLog } from '../../src/actions/event-log';
 import { createMockEvent } from '../helpers/factories';
 
 const BLOCK_START = '[[ Calendar Warden actions:';
+const PROJECT_URL = 'https://script.google.com/d/SCRIPT_ID/edit';
 
 function count(text: string, fragment: string): number {
   return text.split(fragment).length - 1;
@@ -16,9 +17,41 @@ describe('addEventLog', () => {
 
     expect(description.startsWith('Notes\n\n' + BLOCK_START)).toBe(true);
     expect(count(description, BLOCK_START)).toBe(1);
-    expect(count(description, '<link to GAS script:')).toBe(1);
+    expect(count(description, PROJECT_URL)).toBe(1);
     expect(description.indexOf('alerts removed')).toBeLessThan(description.indexOf('made free'));
     expect(description.trimEnd().endsWith(']]')).toBe(true);
+  });
+
+  it('writes no angle brackets, which Calendar may take for HTML', () => {
+    const description = addEventLog(
+      createMockEvent({ description: 'Notes' }),
+      'made free'
+    ).description;
+
+    expect(description).not.toMatch(/[<>]/);
+  });
+
+  it('replaces a block the Calendar UI re-serialised as HTML', () => {
+    const once = addEventLog(createMockEvent({ description: 'Notes' }), 'alerts removed');
+    const asHtml = { ...once, description: once.description!.replace(/\n/g, '<br>') };
+
+    const description = addEventLog(asHtml, 'made free').description ?? '';
+
+    expect(count(description, BLOCK_START)).toBe(1);
+    expect(description).toContain('alerts removed');
+    expect(description).toContain('made free');
+  });
+
+  it('replaces a block in the earlier format, with its <link …> line', () => {
+    const old =
+      'Notes\n\n[[ Calendar Warden actions:\n  - 2026-01-01T00:00:00.000Z: made busy\n\n' +
+      '  <link to GAS script: https://script.google.com/macros/s/APP/exec>\n]]';
+
+    const description = addEventLog(createMockEvent({ description: old }), 'made free').description;
+
+    expect(count(description ?? '', BLOCK_START)).toBe(1);
+    expect(description).not.toContain('<link');
+    expect(description?.startsWith('Notes\n\n')).toBe(true);
   });
 
   it('records every entry in the extended property', () => {
