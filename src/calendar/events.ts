@@ -27,25 +27,17 @@ function withCalendarIds(
   return events.map((event) => withCalendarId(calendarId, event));
 }
 
+/** The event, or null if Calendar can't return it (the advanced service throws on a 404). */
 export function getCalendarEvent(calendarId: string, eventId: string): EventWithCalendarId | null {
   const es = Calendar.Events as GoogleAppsScript.Calendar.Collection.EventsCollection;
-  let gEvent: GoogleAppsScript.Calendar.Schema.Event | null = null;
+  let gEvent: GoogleAppsScript.Calendar.Schema.Event;
   try {
     gEvent = es.get(calendarId, eventId);
   } catch (e: unknown) {
-    if (e instanceof Error) {
-      console.log(e);
-    } else {
-      console.log('Unknown error occurred');
-    }
+    console.log(`event ${eventId} in ${calendarId} not found:`, e);
+    return null;
   }
-  if (gEvent && typeof gEvent.id === 'string') {
-    return withCalendarId(calendarId, gEvent);
-  } else if (gEvent === undefined) {
-    return null; // Can't find event from email - probably already processed
-  } else {
-    throw new Error('Error: Event with no id!' + JSON.stringify(gEvent));
-  }
+  return withCalendarId(calendarId, gEvent);
 }
 
 function listCalendarEvents(calendarId: string): EventWithCalendarId[] {
