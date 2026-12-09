@@ -50,8 +50,10 @@ export function repeatedLogEntry(
   now: Date
 ): string | null {
   const earlier = readEventLog(before);
-  const added = readEventLog(after).filter((entry) => !earlier.includes(entry));
-  const message = added.length ? ENTRY_PATTERN.exec(added[added.length - 1])?.[2] : undefined;
+  const later = readEventLog(after);
+  // addEventLog appends, so a changed log ends with the added entry.
+  if (JSON.stringify(later) === JSON.stringify(earlier)) return null;
+  const message = ENTRY_PATTERN.exec(later[later.length - 1] ?? '')?.[2];
   if (message === undefined) return null;
 
   const recent = earlier.filter((entry) => {

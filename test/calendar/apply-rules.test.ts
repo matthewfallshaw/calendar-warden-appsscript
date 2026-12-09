@@ -180,6 +180,17 @@ describe('applyRules when something keeps reverting an event', () => {
     expect(vi.mocked(addNotification).mock.calls[0][0].message).toMatch(/keeps reverting/);
   });
 
+  it('recognises the repeat when it is logged in the same millisecond as earlier ones', () => {
+    vi.useFakeTimers({ now: new Date('2026-12-09T00:00:00Z') });
+    try {
+      applyRules(loggedAgo([0, 0, 0]), makeFreeRule(), caps);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(caps.calendar.patch).not.toHaveBeenCalled();
+  });
+
   it('still applies it when fewer than 3 of those were in the last 24h', () => {
     applyRules(loggedAgo([30, 10, 1]), makeFreeRule(), caps);
 
