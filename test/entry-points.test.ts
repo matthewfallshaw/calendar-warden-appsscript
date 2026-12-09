@@ -28,9 +28,15 @@ const entryPoints: [string, () => unknown][] = [
   ['doGet', () => doGet(getRequest)],
 ];
 
+const lock = { tryLock: vi.fn(() => true), releaseLock: vi.fn() };
+global.LockService = {
+  getScriptLock: () => lock,
+} as unknown as GoogleAppsScript.Lock.LockService;
+
 describe('entry points', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    lock.tryLock.mockReturnValue(true);
   });
 
   it.each(entryPoints)('%s sends the notifications its run queued', (_name, run) => {
@@ -49,5 +55,40 @@ describe('entry points', () => {
 
     expect(run).toThrow('boom');
     expect(processBatchedNotifications).toHaveBeenCalledOnce();
+  });
+});
+
+const calendarEntryPoints = entryPoints.slice(0, 2);
+
+describe('calendar entry points, while another run holds the script lock', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    lock.tryLock.mockReturnValue(false);
+  });
+
+  it.each(calendarEntryPoints)('%s processes nothing', (_name, run) => {
+    run();
+
+    expect(checkAndFixCalendar).not.toHaveBeenCalled();
+  });
+
+  it('checkCalendarFromChangeEvent returns no events', () => {
+    expect(checkCalendarFromChangeEvent(changeEvent)).toEqual([]);
+  });
+});
+
+describe('calendar entry points, holding the script lock', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    lock.tryLock.mockReturnValue(true);
+  });
+
+  it.each(calendarEntryPoints)('%s releases it, even when the run fails', (_name, run) => {
+    vi.mocked(checkAndFixCalendar).mockImplementationOnce(() => {
+      throw new Error('boom');
+    });
+
+    expect(run).toThrow('boom');
+    expect(lock.releaseLock).toHaveBeenCalledOnce();
   });
 });
