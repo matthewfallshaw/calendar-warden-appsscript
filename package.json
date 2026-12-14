@@ -28,7 +28,7 @@
     "prettier": "^3.10.2",
     "rollup": "^4.70.1",
     "ts-unused-exports": "^11.0.1",
-    "typescript": "^5.9.3",
+    "typescript": "^7.0.2",
     "vite": "^8.4.2",
     "vitest": "^5.1.2"
   },
