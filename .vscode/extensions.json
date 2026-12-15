@@ -1,8 +1,7 @@
 {
   "recommendations": [
     "esbenp.prettier-vscode",
-    "dbaeumer.vscode-eslint",
-    "ms-vscode.vscode-typescript-next"
+    "dbaeumer.vscode-eslint"
   ],
   "unwantedRecommendations": [
     "ms-vscode.vscode-json" // VS Code has built-in JSON support
