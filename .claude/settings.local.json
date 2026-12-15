@@ -19,7 +19,8 @@
       "Bash(npm test:*)",
       "Bash(npm run check:*)",
       "Bash(npm run check:todos:*)",
-      "Bash(npx vitest run:*)"
+      "Bash(npx vitest run:*)",
+      "Bash(npm run check:unused:*)"
     ],
     "deny": [],
     "ask": []
